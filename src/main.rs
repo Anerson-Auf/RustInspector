@@ -27,6 +27,7 @@ fn stamp(t: i64, date: bool) -> String {
 struct Key(u32, i64);
 #[derive(Default, Clone)]
 struct Process {
+    active: bool,
     key: Key,
     id: i64,
     name: String,
@@ -52,4 +53,10 @@ struct Process {
     flag: String,
 }
 
-fn main() {}
+mod ui;
+fn main() {
+    let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
+        .join("RustInspector");
+    let _ = std::fs::create_dir_all(&root);
+    ui::launch(root.join("history.sqlite"));
+}

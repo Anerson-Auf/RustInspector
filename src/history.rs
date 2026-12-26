@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 #[derive(Default, Clone)]
 pub struct Detail {
     pub key: Key,
+    pub older: bool,
     pub samples: Vec<Point>,
     pub network: Vec<String>,
 }
@@ -28,6 +29,7 @@ pub fn init(db: &Connection) -> Result<()> {
     CREATE TABLE IF NOT EXISTS runs(
         id INTEGER PRIMARY KEY,pid INTEGER,born INTEGER,name TEXT,parent INTEGER,path TEXT,
         seen INTEGER,ended INTEGER,UNIQUE(pid,born));
+    CREATE INDEX IF NOT EXISTS by_start ON runs(born);
     CREATE TABLE IF NOT EXISTS samples(
         id INTEGER PRIMARY KEY,run INTEGER REFERENCES runs ON DELETE CASCADE,
         at INTEGER,cpu REAL,rss INTEGER,private INTEGER,rd INTEGER,wr INTEGER);
@@ -108,7 +110,7 @@ pub fn runs(db: &Connection, query: &str, page: usize) -> Result<Vec<Process>> {
     let mut stmt = db.prepare_cached(
         "SELECT id,pid,born,name,parent,path,seen,ended FROM runs
       WHERE ?1='' OR instr(lower(name),?1) OR instr(lower(path),?1) OR instr(pid,?1)
-      ORDER BY id DESC LIMIT 501 OFFSET ?2",
+      ORDER BY born DESC,id DESC LIMIT 501 OFFSET ?2",
     )?;
     stmt.query_map((query, page as i64 * 500), |r| {
         Ok(Process {
@@ -138,7 +140,7 @@ pub fn network(
     };
     let mut stmt=db.prepare_cached(&format!("SELECT r.id,pid,born,name,parent,path,n.at,target,rx,tx,ended FROM network n
       JOIN runs r ON r.id=n.run WHERE {filter} AND (?2='' OR instr(lower(target),?2) OR instr(lower(name),?2) OR instr(pid,?2))
-      ORDER BY n.at DESC LIMIT 501 OFFSET ?3"))?;
+      ORDER BY n.at DESC,n.id DESC LIMIT 501 OFFSET ?3"))?;
     stmt.query_map((run, query, page as i64 * 500), |r| {
         Ok(Process {
             id: r.get(0)?,
@@ -157,12 +159,23 @@ pub fn network(
     .collect()
 }
 
-pub fn detail(db: &Connection, p: &Process) -> Result<Detail> {
+pub fn recent(db: &Connection, id: i64, at: i64) -> Result<Vec<(i64, i64)>> {
     let mut stmt = db.prepare_cached(
-        "SELECT at,cpu,rss,private,rd,wr FROM samples WHERE run=? ORDER BY id DESC LIMIT 120",
+        "SELECT at,private FROM samples WHERE run=? AND at>=? ORDER BY id DESC LIMIT 20",
     )?;
-    let samples = stmt
-        .query_map([p.id], |r| {
+    let mut points = stmt
+        .query_map((id, at - 700 * 10_000_000), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>>>()?;
+    points.reverse();
+    Ok(points)
+}
+
+pub fn detail(db: &Connection, p: &Process, offset: usize) -> Result<Detail> {
+    let mut stmt = db.prepare_cached(
+        "SELECT at,cpu,rss,private,rd,wr FROM samples WHERE run=? ORDER BY id DESC LIMIT 121 OFFSET ?",
+    )?;
+    let mut samples: Vec<Point> = stmt
+        .query_map([p.id, offset as i64 * 120], |r| {
             Ok(Point {
                 at: r.get(0)?,
                 cpu: r.get(1)?,
@@ -173,12 +186,20 @@ pub fn detail(db: &Connection, p: &Process) -> Result<Detail> {
             })
         })?
         .collect::<Result<_>>()?;
-    let network = network(db, Some(p.id), "", 0)?
-        .into_iter()
-        .take(50)
-        .map(|p| format!("{}   {}", stamp(p.seen, false), p.target))
-        .collect();
+    let older = samples.len() > 120;
+    samples.truncate(120);
+    let network = db
+        .prepare_cached("SELECT at,target FROM network WHERE run=? ORDER BY at DESC LIMIT 12")?
+        .query_map([p.id], |r| {
+            Ok(format!(
+                "{}   {}",
+                stamp(r.get(0)?, false),
+                r.get::<_, String>(1)?
+            ))
+        })?
+        .collect::<Result<_>>()?;
     Ok(Detail {
+        older,
         key: p.key,
         samples,
         network,
@@ -206,7 +227,13 @@ fn pid_reuse_late_events_and_retention() -> Result<()> {
     }
     assert_eq!(network(&db, None, "", 0)?.len(), 2);
     assert_eq!(network(&db, Some(p.id), "", 0)?[0].rx, 2);
-    assert_eq!(detail(&db, &p)?.samples.len(), 1);
+    assert_eq!(detail(&db, &p, 0)?.samples.len(), 1);
+    assert_eq!(recent(&db, p.id, 20)?, vec![(11, 0)]);
+    for t in 0..120 {
+        point(&db, &p, 21 + t)?;
+    }
+    assert!(detail(&db, &p, 0)?.older);
+    assert_eq!(detail(&db, &p, 1)?.samples[0].at, 11);
     cleanup(&db, 8 * 86400 * 10_000_000)?;
     assert!(runs(&db, "", 0)?.is_empty());
     assert!(network(&db, None, "", 0)?.is_empty());

@@ -27,12 +27,15 @@ pub struct View {
     pub tab: Tab,
     pub query: String,
     pub page: usize,
+    pub run: Option<i64>,
+    pub offset: usize,
     pub selected: Option<Process>,
     pub revision: u64,
 }
 
 #[derive(Default)]
 pub struct Frame {
+    pub at: Option<Instant>,
     pub revision: u64,
     pub rows: Vec<Process>,
     pub detail: Detail,
@@ -51,7 +54,11 @@ const INTERVAL: Duration = Duration::from_secs(2);
 struct Trend(VecDeque<(i64, i64)>);
 impl Trend {
     fn push(&mut self, at: i64, value: i64) -> Option<i64> {
-        if self.0.back().is_some_and(|(t, _)| at - t > 900_000_000) {
+        if self
+            .0
+            .back()
+            .is_some_and(|(t, _)| at <= *t || at - t > 900_000_000)
+        {
             self.0.clear()
         }
         self.0.push_back((at, value));
@@ -128,8 +135,8 @@ impl Engine {
             .sum::<u64>();
         let net = self
             .net
-            .iter()
-            .map(|(_, n)| n.received() + n.transmitted())
+            .values()
+            .map(|n| n.received() + n.transmitted())
             .sum::<u64>();
         let cores = self.system.cpus().len().max(1) as f64;
         let rate = |n: i64| (n.max(0) as f64 / elapsed) as i64;
@@ -172,7 +179,15 @@ impl Engine {
             } else {
                 p.path = windows::path(p.key).unwrap_or_default();
                 p.id = history::track(&db, p, at)?;
+                if self.sample.is_none() {
+                    let mut trend = Trend::default();
+                    for (t, bytes) in history::recent(&db, p.id, at)? {
+                        trend.push(t, bytes);
+                    }
+                    self.trends.insert(p.key, trend);
+                }
             }
+            p.active = true;
             p.peers = peers.get(&p.key.0).copied().unwrap_or_default();
             if sample || !self.live.contains_key(&p.key) {
                 history::point(&db, p, at)?;
@@ -255,13 +270,15 @@ impl Engine {
 
     fn frame(&mut self, v: &View) -> Result<Frame> {
         let q = &v.query;
-        let selected = v
-            .selected
-            .as_ref()
-            .map(|p| self.live.get(&p.key).cloned().unwrap_or_else(|| p.clone()));
+        let selected = v.selected.as_ref().map(|p| {
+            self.live.get(&p.key).cloned().unwrap_or_else(|| Process {
+                active: false,
+                ..p.clone()
+            })
+        });
         let mut rows = match v.tab {
             Tab::Past => history::runs(&self.db, q, v.page)?,
-            Tab::Net => history::network(&self.db, None, q, v.page)?,
+            Tab::Net => history::network(&self.db, v.run, q, v.page)?,
             Tab::Startup => self.auto.clone(),
             _ => self
                 .live
@@ -270,15 +287,19 @@ impl Engine {
                 .cloned()
                 .collect(),
         };
+        for p in &mut rows {
+            p.active = self.live.contains_key(&p.key);
+        }
         let more = matches!(v.tab, Tab::Past | Tab::Net) && rows.len() > 500;
         if more {
             rows.truncate(500)
         }
         let detail = match &selected {
-            Some(p) if p.id != 0 => history::detail(&self.db, p)?,
+            Some(p) if p.id != 0 => history::detail(&self.db, p, v.offset)?,
             _ => Detail::default(),
         };
         Ok(Frame {
+            at: Some(self.last),
             rows,
             stats: self.stats,
             status: self.status.clone(),
@@ -373,7 +394,52 @@ mod tests {
         }
     }
     #[test]
+    fn short_lived_process() {
+        use std::{os::windows::process::CommandExt, process::Command};
+        let feed = events::subscribe();
+        if feed.trace.is_none() {
+            println!("ETW unavailable, snapshots only");
+            return;
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--list"])
+            .creation_flags(0x08000000)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut born = None;
+        let mut ended = None;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(8) {
+            if let Ok((_, event)) = feed.queue.recv_timeout(Duration::from_millis(100)) {
+                match event {
+                    Event::Start(p) if p.key.0 == pid => born = Some(p.key),
+                    Event::End(k) if k.0 == pid => ended = Some(k),
+                    _ => {}
+                }
+                if born.is_some() && ended.is_some() {
+                    break;
+                }
+            }
+        }
+        if child.try_wait().unwrap().is_none() {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        assert!(
+            born.is_some() && born == ended,
+            "ETW did not match test process lifecycle"
+        );
+        println!("ETW lifecycle verified");
+    }
+
+    #[test]
     fn local_sampling() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _client = std::net::TcpStream::connect(addr).unwrap();
+        let _peer = listener.accept().unwrap();
         let mut engine = Engine::new(Connection::open_in_memory().unwrap()).unwrap();
         engine.tick().unwrap();
         let p = engine
@@ -384,9 +450,18 @@ mod tests {
             .clone();
         assert!(!p.path.is_empty() && p.rss > 0 && p.private > 0);
         assert!(windows::terminate(p.key).is_err());
+        assert!(p.peers >= 2);
+        let detail = history::detail(&engine.db, &p, 0).unwrap();
+        assert!(detail.network.iter().any(|s| s.contains(&addr.to_string())));
+        println!("ETW available: {}", engine.feed.trace.is_some());
         assert!(!startup::scan().is_empty());
         engine.tick().unwrap();
         assert_eq!(engine.live[&p.key].id, p.id);
-        assert!(!history::detail(&engine.db, &p).unwrap().samples.is_empty());
+        assert!(
+            !history::detail(&engine.db, &p, 0)
+                .unwrap()
+                .samples
+                .is_empty()
+        );
     }
 }

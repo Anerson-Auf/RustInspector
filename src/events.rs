@@ -10,7 +10,7 @@ use std::{
 };
 
 pub enum Event {
-    Start(Process),
+    Start(Box<Process>),
     End(Key),
     Request(u32, String, i64, i64),
 }
@@ -43,6 +43,40 @@ fn request(verb: &str, target: &str) -> Option<String> {
             .take(200)
             .collect::<String>()
     ))
+}
+
+fn describe_request(mut label: String, headers: &str, status: Option<u32>) -> String {
+    for line in headers.lines().take(100) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("content-type") {
+            let mime = value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let kind = match mime.as_str() {
+                "application/json" => "JSON",
+                "application/x-www-form-urlencoded" => "форма",
+                "multipart/form-data" => "multipart",
+                "text/plain" => "текст",
+                "text/xml" | "application/xml" => "XML",
+                "application/octet-stream" => "бинарные данные",
+                _ => continue,
+            };
+            label.push_str(&format!(" · {kind}"));
+        } else if name.eq_ignore_ascii_case("content-length")
+            && let Ok(size) = value.trim().parse::<u64>()
+        {
+            label.push_str(&format!(" · {size} Б"));
+        }
+    }
+    if let Some(code @ 100..=599) = status {
+        label.push_str(&format!(" · HTTP {code}"))
+    }
+    label
 }
 
 pub fn subscribe() -> Feed {
@@ -90,13 +124,13 @@ pub fn subscribe() -> Feed {
                             }
                             let path = string("ImageName")?;
                             let name = path.rsplit('\\').next()?.to_string();
-                            Some(Event::Start(Process {
+                            Some(Event::Start(Box::new(Process {
                                 key,
                                 parent: p.try_parse("ParentProcessID").ok()?,
                                 path,
                                 name,
                                 ..Default::default()
-                            }))
+                            })))
                         }
                         1 => {
                             let recv = matches!(id, 11 | 27 | 43 | 59);
@@ -141,6 +175,16 @@ pub fn subscribe() -> Feed {
                                 &string("Verb").unwrap_or_default(),
                                 &string(if id == 104 { "ObjectName" } else { "URL" })?,
                             )?;
+                            let detail = describe_request(
+                                detail,
+                                &string(if id == 1057 {
+                                    "RequestHeaders"
+                                } else {
+                                    "Headers"
+                                })
+                                .unwrap_or_default(),
+                                p.try_parse("Status").ok(),
+                            );
                             Some(Event::Request(record.process_id(), detail, 0, 0))
                         }
                     }
@@ -173,4 +217,12 @@ fn strips_credentials_and_query() {
     );
     assert_eq!(request("POST", "/send?q=1").unwrap(), "POST /send");
     assert!(request("GET", "//a:b@test").is_none());
+    assert_eq!(
+        describe_request(
+            "POST /".into(),
+            "Authorization: hidden\r\nContent-Type: application/json; charset=utf-8\r\nCookie: secret\r\nContent-Length: 42",
+            Some(201)
+        ),
+        "POST / · JSON · 42 Б · HTTP 201"
+    );
 }

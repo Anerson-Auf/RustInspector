@@ -32,3 +32,6 @@ incremental = false
 strip = true
 opt-level = 2
 
+
+[features]
+preview = ["gpui-kit/test-support"]
