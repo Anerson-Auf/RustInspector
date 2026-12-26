@@ -10,7 +10,7 @@ async-channel = "2"
 tempfile = "3"
 gpui-kit = "=1.0.0"
 sysinfo = { version = "0.39", default-features = false, features = ["system","network","disk"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 chrono = "0.4"
 ntapi = "0.4"
 winreg = "0.56"

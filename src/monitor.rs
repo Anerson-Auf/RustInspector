@@ -23,6 +23,24 @@ pub enum Tab {
     Growth,
 }
 
+#[derive(Clone, Copy)]
+pub struct PageAnchor {
+    pub at: i64,
+    pub last_id: i64,
+}
+
+impl PageAnchor {
+    fn read(db: &Connection, tab: Tab, at: i64) -> rusqlite::Result<Self> {
+        let sql = match tab {
+            Tab::Past => "SELECT coalesce(max(id),0) FROM runs",
+            Tab::Files | Tab::Net => "SELECT coalesce(max(id),0) FROM activity",
+            _ => unreachable!(),
+        };
+        let last_id = db.query_row(sql, [], |r| r.get(0))?;
+        Ok(Self { at, last_id })
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct View {
     pub language: bool,
@@ -30,14 +48,39 @@ pub struct View {
     pub tab: Tab,
     pub query: String,
     pub page: usize,
-    pub run: Option<i64>,
+    pub run: Option<Key>,
     pub offset: usize,
+    pub latest_sample: Option<i64>,
     pub selected: Option<Process>,
     pub revision: u64,
 }
 
+impl View {
+    pub fn search(&mut self, text: &str) {
+        self.filter.exact_target = false;
+        self.query = text.trim().to_lowercase();
+        self.filter.anchor = None;
+        self.page = 0;
+    }
+
+    pub fn filter_target(&mut self, target: &str) {
+        self.query = target.to_owned();
+        self.filter.exact_target = true;
+    }
+
+    pub fn reset_activity(&mut self) {
+        self.filter = activity::Filter {
+            level: self.filter.level,
+            ..Default::default()
+        };
+        self.run = None;
+        self.search("");
+    }
+}
+
 #[derive(Default)]
 pub struct Frame {
+    pub anchor: Option<PageAnchor>,
     pub files_enabled: bool,
     pub file_loss: u64,
     pub at: Option<Instant>,
@@ -70,6 +113,9 @@ impl Trend {
         if self.0.len() > 21 {
             self.0.pop_front();
         }
+        if self.0.len() < 21 {
+            return None;
+        }
         let (start, base) = *self.0.front()?;
         let delta = value - base;
         let growing = self
@@ -80,6 +126,67 @@ impl Trend {
             .count();
         (at - start >= 6_000_000_000 && delta >= 32 * 1024 * 1024 && growing >= 16).then_some(delta)
     }
+}
+
+fn archive_events(
+    db: &Connection,
+    live: &mut HashMap<Key, Process>,
+    tcp: &[(u32, std::net::SocketAddr)],
+    at: i64,
+    events: impl IntoIterator<Item = (i64, Event)>,
+) -> rusqlite::Result<()> {
+    // Providers can deliver requests before the corresponding start or exit in this batch.
+    let mut exits = Vec::new();
+    let mut requests = Vec::new();
+    for (time, event) in events {
+        match event {
+            Event::Start(p) => {
+                history::track(db, &p, time)?;
+            }
+            Event::End(key) => exits.push((key, time)),
+            Event::Request(pid, target, rx, tx) => requests.push((time, pid, target, rx, tx)),
+        }
+    }
+    for (key, time) in exits {
+        history::finish(db, key, time)?;
+    }
+
+    let mut by_run: HashMap<_, _> = live.values_mut().map(|p| (p.id, p)).collect();
+    let mut traffic = HashMap::new();
+    for &(pid, address) in tcp {
+        if let Some(run) = history::resolve(db, pid, at)? {
+            if let Some(p) = by_run.get_mut(&run) {
+                p.peers += 1;
+            }
+            traffic.insert(
+                (run, format!("TCP {address}"), at / 600_000_000),
+                (at, 0, 0),
+            );
+        }
+    }
+    for (time, pid, target, rx, tx) in requests {
+        let Some(run) = history::resolve(db, pid, time)? else {
+            continue;
+        };
+        if let Some(p) = by_run.get_mut(&run) {
+            p.rx += rx;
+            p.tx += tx;
+        }
+        if target.starts_with("TCP ") || target.starts_with("UDP ") {
+            let e = traffic
+                .entry((run, target, time / 600_000_000))
+                .or_default();
+            e.0 = e.0.max(time);
+            e.1 += rx;
+            e.2 += tx;
+        } else {
+            history::record(db, run, time, &target, rx, tx)?;
+        }
+    }
+    for ((run, target, _), (time, rx, tx)) in traffic {
+        history::record(db, run, time, &target, rx, tx)?;
+    }
+    Ok(())
 }
 
 struct Engine {
@@ -164,18 +271,8 @@ impl Engine {
             ];
         }
         let tcp = windows::connections();
-        let mut peers = HashMap::<u32, usize>::new();
-        let mut traffic = HashMap::<(u32, String, i64), (i64, i64, i64)>::new();
-        for &(pid, address) in tcp.as_deref().unwrap_or_default() {
-            *peers.entry(pid).or_default() += 1;
-            traffic.insert(
-                (pid, format!("TCP {address}"), at / 600_000_000),
-                (at, 0, 0),
-            );
-        }
         let db = self.db.transaction()?;
         let mut live = HashMap::with_capacity(rows.len());
-        let mut by_pid = HashMap::new();
         for p in &mut rows {
             if let Some(old) = self.live.get(&p.key) {
                 p.id = old.id;
@@ -197,7 +294,7 @@ impl Engine {
                 }
             }
             p.active = true;
-            p.peers = peers.get(&p.key.0).copied().unwrap_or_default();
+            p.seen = at;
             if sample || !self.live.contains_key(&p.key) {
                 history::point(&db, p, at)?;
                 if sample {
@@ -216,50 +313,24 @@ impl Engine {
                         .unwrap_or_default();
                 }
             }
-            by_pid.insert(p.key.0, p.key);
             live.insert(p.key, std::mem::take(p));
         }
         for (k, p) in &self.live {
             if !live.contains_key(k) {
-                history::point(&db, p, at)?;
+                history::point(&db, p, p.seen)?;
                 history::finish(&db, *k, at)?;
             }
         }
-        for (time, event) in self.feed.queue.try_iter().take(4096) {
-            match event {
-                Event::Start(p) => {
-                    history::track(&db, &p, time)?;
-                }
-                Event::End(k) => history::finish(&db, k, time)?,
-                Event::Request(pid, target, rx, tx) => {
-                    if let Some(k) = by_pid.get(&pid)
-                        && time >= k.1
-                        && let Some(p) = live.get_mut(k)
-                    {
-                        p.rx += rx;
-                        p.tx += tx;
-                    }
-                    if !target.starts_with("TCP ")
-                        && !target.starts_with("UDP ")
-                        && let Some(id) = history::resolve(&db, pid, time)?
-                    {
-                        activity::net(&db, id, time, &target, rx, tx)?;
-                    }
-                    let e = traffic
-                        .entry((pid, target, time / 600_000_000))
-                        .or_default();
-                    e.0 = e.0.max(time);
-                    e.1 += rx;
-                    e.2 += tx;
-                }
-            }
-        }
+        archive_events(
+            &db,
+            &mut live,
+            tcp.as_deref().unwrap_or_default(),
+            at,
+            self.feed.queue.try_iter().take(4096),
+        )?;
         for p in live.values_mut() {
             p.rx = rate(p.rx);
             p.tx = rate(p.tx);
-        }
-        for ((pid, target, _), (time, rx, tx)) in traffic {
-            history::record(&db, pid, time, &target, rx, tx)?;
         }
         for op in self.files.queue.try_iter().take(2048) {
             if !activity::file(&db, op)? {
@@ -307,16 +378,17 @@ impl Engine {
     }
 
     fn frame(&mut self, v: &View) -> Result<Frame> {
-        let q = &v.query;
-        let selected = v.selected.as_ref().map(|p| {
-            self.live.get(&p.key).cloned().unwrap_or_else(|| Process {
-                active: false,
-                ..p.clone()
-            })
-        });
+        let at = now();
+        let selected = match &v.selected {
+            Some(p) if p.id != 0 => match self.live.get(&p.key) {
+                Some(live) => Some(live.clone()),
+                None => history::lookup(&self.db, p.key)?,
+            },
+            other => other.clone(),
+        };
         let mut rows = match v.tab {
-            Tab::Past => history::runs(&self.db, q, v.page)?,
-            Tab::Net | Tab::Files => activity::query(&self.db, v, now())?,
+            Tab::Past => history::runs(&self.db, &v.query, v.page, v.filter.anchor)?,
+            Tab::Net | Tab::Files => activity::query(&self.db, v, at)?,
             Tab::Startup => self.auto.clone(),
             _ => self
                 .live
@@ -329,14 +401,21 @@ impl Engine {
             p.active = self.live.contains_key(&p.key);
         }
         let more = matches!(v.tab, Tab::Past | Tab::Net | Tab::Files) && rows.len() > 500;
+        let mut anchor = v.filter.anchor;
         if more {
-            rows.truncate(500)
+            rows.truncate(500);
+            if anchor.is_none() {
+                anchor = Some(PageAnchor::read(&self.db, v.tab, at)?);
+            }
         }
         let detail = match &selected {
-            Some(p) if p.id != 0 => history::detail(&self.db, p, v.offset)?,
+            Some(p) if p.id != 0 && !matches!(v.tab, Tab::Net | Tab::Files) => {
+                history::detail(&self.db, p, v.offset, v.latest_sample)?
+            }
             _ => Detail::default(),
         };
         Ok(Frame {
+            anchor,
             files_enabled: self.files.enabled(),
             file_loss: self
                 .files
@@ -417,6 +496,241 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_pages_stay_stable_when_late_events_arrive() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        db.execute_batch(
+            "WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<501)
+             INSERT INTO runs(pid,born,name,parent,path,seen)
+               SELECT i,i,'test',0,'',i FROM seq;
+             INSERT INTO activity(run,file,at,kind,target,rx,tx,extra,folded)
+               SELECT id,0,600,'DNS','example.org',0,0,'A','example.org' FROM runs;",
+        )?;
+        let past = Some(PageAnchor::read(&db, Tab::Past, 600)?);
+        let mut v = View {
+            tab: Tab::Net,
+            ..Default::default()
+        };
+        v.filter.level = 2;
+        v.filter.anchor = Some(PageAnchor::read(&db, v.tab, 600)?);
+        assert_eq!(history::runs(&db, "", 0, past)?[499].id, 2);
+        assert_eq!(activity::query(&db, &v, 600)?[499].entry.row, 2);
+        let p = Process {
+            key: Key(502, 550),
+            ..Default::default()
+        };
+        let run = history::track(&db, &p, 601)?;
+        activity::net(&db, run, 600, "DNS A late.example", 0, 0)?;
+        v.page = 1;
+        let past_rows = history::runs(&db, "", 1, past)?;
+        let rows = activity::query(&db, &v, 602)?;
+        assert_eq!((past_rows.len(), past_rows[0].id), (1, 1));
+        assert_eq!((rows.len(), rows[0].entry.row), (1, 1));
+        v.search("");
+        assert_eq!(activity::query(&db, &v, 602)?[0].id, run);
+        Ok(())
+    }
+
+    #[test]
+    fn archive_network_filters_and_minute_boundaries() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let mut p = Process {
+            key: Key(42, 1),
+            name: "Клиент.exe".into(),
+            ..Default::default()
+        };
+        p.id = history::track(&db, &p, 1)?;
+        let m = 600_000_000;
+        let addr = "192.0.2.1:53";
+        let udp = |rx, tx| Event::Request(42, format!("UDP {addr}"), rx, tx);
+        archive_events(
+            &db,
+            &mut HashMap::new(),
+            &[],
+            m + 3,
+            [
+                (m - 1, udp(10, 0)),
+                (m, udp(0, 8)),
+                (m + 1, udp(20, 2)),
+                (m + 1, Event::Request(42, format!("TCP {addr}"), 4, 5)),
+                (
+                    m + 2,
+                    Event::Request(42, "DNS AAAA example.org".into(), 0, 0),
+                ),
+                (
+                    m + 3,
+                    Event::Request(42, "GET https://example.org/a".into(), 0, 0),
+                ),
+            ],
+        )?;
+        let mut v = View {
+            tab: Tab::Net,
+            run: Some(p.key),
+            ..Default::default()
+        };
+        v.search("КЛИЕНТ");
+        let rows = activity::query(&db, &v, m + 3)?;
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[2].entry.count, rows[2].rx, rows[2].tx), (3, 34, 15));
+        v.filter.level = 1;
+        assert_eq!(activity::query(&db, &v, m + 3)?.len(), 5);
+        v.filter.level = 2;
+        for (kind, count) in [(1, 1), (2, 1), (3, 1), (4, 2)] {
+            v.filter.kind = kind;
+            let rows = activity::query(&db, &v, m + 3)?;
+            assert_eq!(rows.len(), count);
+            assert!(
+                rows.iter()
+                    .all(|r| r.entry.kind == activity::PROTOCOLS[kind])
+            );
+        }
+        v.filter.kind = 0;
+        v.search("example.org");
+        assert_eq!(activity::query(&db, &v, m + 3)?.len(), 2);
+        v.filter_target("example.org");
+        for (period, (_, seconds)) in activity::PERIODS.iter().enumerate() {
+            v.filter.period = period;
+            let end = m + 2 + seconds * 10_000_000;
+            let rows = activity::query(&db, &v, end)?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].entry.extra, "AAAA");
+            if *seconds > 0 {
+                assert!(activity::query(&db, &v, end + 1)?.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_reused_pid_separates_traffic_before_aggregation() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let mut current = Process {
+            key: Key(42, 20),
+            ..Default::default()
+        };
+        current.id = history::track(&db, &current, 21)?;
+        let mut live = HashMap::from([(current.key, current.clone())]);
+        let first = Process {
+            key: Key(42, 10),
+            ..Default::default()
+        };
+        let addr = "192.0.2.1:42";
+        let request = |rx, tx| Event::Request(42, format!("TCP {addr}"), rx, tx);
+        archive_events(
+            &db,
+            &mut live,
+            &[(42, addr.parse()?)],
+            24,
+            [
+                (10, Event::Start(Box::new(first))),
+                (13, request(50, 5)),
+                (15, Event::End(Key(42, 10))),
+                (17, request(1000, 1000)),
+                (23, request(30, 3)),
+                (22, request(50, 5)),
+            ],
+        )?;
+        let view = View {
+            tab: Tab::Net,
+            ..Default::default()
+        };
+        let rows = activity::query(&db, &view, 24)?;
+        let totals = |rows: &[Process]| {
+            rows.iter()
+                .map(|p| (p.key.1, p.rx, p.tx))
+                .collect::<Vec<_>>()
+        };
+        let expected = vec![(20, 80, 8), (10, 50, 5)];
+        assert_eq!(totals(&rows), expected);
+        assert_eq!(totals(&history::network(&db, None, "", 0)?), expected);
+        let p = &live[&current.key];
+        assert_eq!((p.rx, p.tx, p.peers), (80, 8, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn archive_repeated_requests_and_idle_tcp_intervals() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let p = Process {
+            key: Key(42, 10),
+            ..Default::default()
+        };
+        history::track(&db, &p, 10)?;
+        for at in [12, 14] {
+            archive_events(
+                &db,
+                &mut HashMap::new(),
+                &[(42, "192.0.2.1:42".parse()?)],
+                at,
+                [(at, Event::Request(42, "DNS A example.org".into(), 0, 0))],
+            )?;
+        }
+        let rows = history::network(&db, None, "", 0)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].seen, rows[1].seen), (14, 14));
+        let view = View {
+            tab: Tab::Net,
+            ..Default::default()
+        };
+        let rows = activity::query(&db, &view, 14)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|p| p.entry.count == 2));
+        Ok(())
+    }
+
+    #[test]
+    fn archive_out_of_order_lifecycle_and_requests() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let first = Process {
+            key: Key(42, 10),
+            ..Default::default()
+        };
+        let last = Process {
+            key: Key(42, 20),
+            ..Default::default()
+        };
+        history::track(&db, &first, 10)?;
+        archive_events(
+            &db,
+            &mut HashMap::new(),
+            &[],
+            30,
+            [
+                (22, Event::Request(42, "DNS A example.org".into(), 0, 0)),
+                (23, Event::Request(42, "GET /home".into(), 0, 0)),
+                (25, Event::End(last.key)),
+                (20, Event::Start(Box::new(last))),
+                (27, Event::Request(42, "UDP 192.0.2.2:53".into(), 100, 0)),
+            ],
+        )?;
+        let view = View {
+            tab: Tab::Net,
+            ..Default::default()
+        };
+        let rows = activity::query(&db, &view, 30)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|p| p.key == Key(42, 20)));
+        assert_eq!(history::network(&db, Some(rows[0].id), "", 0)?.len(), 2);
+        assert_eq!(history::resolve(&db, 42, 27)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn trend_requires_twenty_intervals_and_resets_after_a_gap() {
+        let mut trend = Trend::default();
+        for i in 0..20 {
+            assert_eq!(trend.push(i * 400_000_000, i * 2 * 1048576), None);
+        }
+        assert_eq!(trend.push(8_000_000_000, 40 * 1048576), Some(40 * 1048576));
+        assert_eq!(trend.push(8_910_000_000, 42 * 1048576), None);
+    }
+
     #[test]
     fn trend_requires_sustained_growth() {
         for (pattern, expected) in [(0, false), (1, true), (2, false)] {
@@ -501,14 +815,14 @@ mod tests {
         assert!(!p.path.is_empty() && p.rss > 0 && p.private > 0);
         assert!(windows::terminate(p.key).is_err());
         assert!(p.peers >= 2);
-        let detail = history::detail(&engine.db, &p, 0).unwrap();
+        let detail = history::detail(&engine.db, &p, 0, None).unwrap();
         assert!(detail.network.iter().any(|s| s.contains(&addr.to_string())));
         println!("ETW available: {}", engine.feed.trace.is_some());
         assert!(!startup::scan().is_empty());
         engine.tick().unwrap();
         assert_eq!(engine.live[&p.key].id, p.id);
         assert!(
-            !history::detail(&engine.db, &p, 0)
+            !history::detail(&engine.db, &p, 0, None)
                 .unwrap()
                 .samples
                 .is_empty()

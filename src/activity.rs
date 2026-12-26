@@ -1,8 +1,8 @@
 use crate::{
     Process, files, history,
-    monitor::{Tab, View},
+    monitor::{PageAnchor, Tab, View},
 };
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, Result, named_params, params};
 
 pub const LEVELS: [&str; 3] = ["Overview", "Operations", "Details"];
 pub const PERIODS: [(&str, i64); 4] = [
@@ -19,7 +19,8 @@ pub struct Filter {
     pub kind: usize,
     pub period: usize,
     pub failed: bool,
-    pub anchor: Option<i64>,
+    pub exact_target: bool,
+    pub anchor: Option<PageAnchor>,
     pub scope: String,
 }
 
@@ -71,7 +72,12 @@ pub fn trim(db: &Connection, at: i64) -> Result<()> {
             "DELETE FROM activity WHERE file=?1 AND at<?2",
             (file, at - 7 * 86400 * 10_000_000),
         )?;
-        db.execute("DELETE FROM activity WHERE file=?1 AND at<=(SELECT at FROM activity WHERE file=?1 ORDER BY at DESC LIMIT 1 OFFSET ?2)",(file,limit))?;
+        db.execute(
+            "DELETE FROM activity WHERE file=?1 AND (at,id)<=(
+                SELECT at,id FROM activity WHERE file=?1 ORDER BY at DESC,id DESC LIMIT 1 OFFSET ?2
+             )",
+            (file, limit),
+        )?;
     }
     Ok(())
 }
@@ -169,7 +175,8 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
     let f = &v.filter;
     let kinds: &[&str] = if file { &files::OPS } else { &PROTOCOLS };
     let op = kinds.get(f.kind).copied().unwrap_or(kinds[0]);
-    let until = f.anchor.unwrap_or(now);
+    let until = f.anchor.map_or(now, |a| a.at);
+    let last_id = f.anchor.map_or(i64::MAX, |a| a.last_id);
     let secs = PERIODS[f.period].1;
     let from = if secs == 0 {
         0
@@ -187,25 +194,33 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
         ),
         _ => ("a.id,at,kind,rx,tx,pos,status,1,extra", ""),
     };
+    let search = if f.exact_target {
+        "target=:query"
+    } else {
+        "(:query='' OR instr(folded,:query) OR instr(unicode_lower(name),:query) OR instr(pid,:query))"
+    };
     let mut stmt = db.prepare_cached(&format!(
         "SELECT r.id,pid,born,name,parent,path,ended,target,{fields}
        FROM activity a JOIN runs r ON r.id=a.run
-       WHERE file=?1 AND at BETWEEN ?2 AND ?3 AND (?4 IS NULL OR a.run=?4)
-       AND (?5='All' OR kind=?5) AND (?6=0 OR status>=2147483648)
-       AND (?7='' OR instr(folded,?7) OR instr(lower(name),?7) OR instr(pid,?7))
-       {group} ORDER BY 10 DESC,9 DESC LIMIT 501 OFFSET ?8"
+       WHERE file=:file AND at BETWEEN :start AND :end AND a.id<=:last
+       AND (:pid IS NULL OR (pid=:pid AND born=:born))
+       AND (:op='All' OR kind=:op) AND (:failed=0 OR status>=2147483648)
+       AND {search}
+       {group} ORDER BY 10 DESC,9 DESC LIMIT 501 OFFSET :offset"
     ))?;
     stmt.query_map(
-        params![
-            file,
-            from,
-            until,
-            v.run,
-            op,
-            f.failed,
-            v.query,
-            v.page as i64 * 500
-        ],
+        named_params! {
+            ":file": file,
+            ":start": from,
+            ":end": until,
+            ":last": last_id,
+            ":pid": v.run.map(|k| k.0),
+            ":born": v.run.map(|k| k.1),
+            ":op": op,
+            ":failed": f.failed,
+            ":query": v.query,
+            ":offset": v.page as i64 * 500,
+        },
         |r| {
             Ok(Process {
                 id: r.get(0)?,
@@ -231,6 +246,105 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
         },
     )?
     .collect()
+}
+
+#[test]
+fn trim_breaks_time_ties_independently_for_each_log() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    history::init(&db)?;
+    db.execute_batch(
+        "INSERT INTO runs(id,pid,born,seen) VALUES(1,42,1,3);
+         WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100001)
+         INSERT INTO activity(run,file,at,rx)
+           SELECT 1,flag,2,i FROM seq CROSS JOIN (SELECT 0 AS flag UNION ALL SELECT 1);",
+    )?;
+    trim(&db, 3)?;
+    for file in [false, true] {
+        let stats: (i64, i64, i64) = db.query_row(
+            "SELECT count(*),coalesce(min(rx),0),coalesce(max(rx),0) FROM activity WHERE file=?",
+            [file],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(stats, (100_000, 2, 100_001));
+    }
+    Ok(())
+}
+
+#[test]
+fn file_filters_follow_one_run_across_views() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    history::init(&db)?;
+    let minute = 600_000_000;
+    let mut p = Process {
+        key: crate::Key(42, 1),
+        name: "Редактор.exe".into(),
+        ..Default::default()
+    };
+    let run = history::track(&db, &p, 1)?;
+    history::finish(&db, p.key, minute + 2)?;
+    p.key.1 = minute + 4;
+    history::track(&db, &p, minute + 4)?;
+    let path = "Пример.txt";
+    let denied = Some(0xc0000022);
+    for (delta, kind, name, size, status) in [
+        (-1, "Read", path, 1, None),
+        (0, "Read", path, 2, Some(0)),
+        (1, "Write", path, 4, denied),
+        (2, "Write", "Пример.txt.bak", 8, denied),
+        (3, "Read", path, 16, None),
+        (4, "Write", path, 32, denied),
+    ] {
+        let recorded = file(
+            &db,
+            files::Operation {
+                pid: 42,
+                at: minute + delta,
+                kind,
+                path: name.into(),
+                size,
+                offset: Some(0),
+                status,
+            },
+        )?;
+        assert_eq!(recorded, delta != 3);
+    }
+    let mut v = View {
+        tab: Tab::Files,
+        ..Default::default()
+    };
+    let now = minute + 5;
+    for needle in ["РЕДАКТОР", "42", "пример.txt"] {
+        v.search(needle);
+        assert_eq!(query(&db, &v, now)?.len(), 3);
+    }
+    v.filter_target(path);
+    let rows = query(&db, &v, now)?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].rx, rows[1].rx, rows[1].entry.count), (32, 7, 3));
+    v.run = Some(crate::Key(42, 1));
+    v.filter.level = 1;
+    assert_eq!(query(&db, &v, now)?.len(), 3);
+    v.filter.failed = true;
+    v.filter.kind = 4;
+    for level in 0..=2 {
+        v.filter.level = level;
+        let rows = query(&db, &v, now)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id, rows[0].rx), (run, 4));
+    }
+    v.search("");
+    assert_eq!(query(&db, &v, now)?.len(), 2);
+    v.filter.period = 3;
+    v.filter.anchor = Some(PageAnchor {
+        at: now,
+        last_id: 5,
+    });
+    v.page = 1;
+    v.reset_activity();
+    assert_eq!(v.filter.level, 2);
+    assert_eq!(query(&db, &v, now)?.len(), 5);
+    assert!(query(&db, &v, now + 900 * 10_000_000)?.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -289,7 +403,7 @@ fn levels_and_filters() -> Result<()> {
     let lines = query(&db, &view, 6)?;
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].entry.extra, "GET · JSON");
-    view.run = Some(run + 1);
+    view.run = Some(crate::Key(42, 2));
     assert!(query(&db, &view, 6)?.is_empty());
     view.run = None;
     assert!(query(&db, &view, 20_000_000_000)?.is_empty());

@@ -124,12 +124,8 @@ impl Inspector {
                     .child(div().flex_1())
                     .child(chip(crate::locale::t("Reset"), false).on_click(cx.listener(
                         |s, _, w, cx| {
-                            let level = s.view.filter.level;
-                            s.view.filter = Default::default();
-                            s.view.filter.level = level;
-                            s.view.run = None;
+                            s.view.reset_activity();
                             s.input.update(cx, |i, cx| i.set_value("", w, cx));
-                            s.view.query.clear();
                             s.filter_change(cx)
                         },
                     ))),
@@ -299,13 +295,13 @@ impl Inspector {
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.input
                             .update(cx, |i, cx| i.set_value(other.clone(), w, cx));
-                        s.view.query = other.to_lowercase();
+                        s.view.filter_target(&other);
                         s.filter_change(cx)
                     })),
                 ),
         );
         if self.view.run.is_none() {
-            let run = p.id;
+            let run = p.key;
             let name = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
             d = d.child(row().child(
                 button(crate::locale::t("Only this process"), false).on_click(cx.listener(
@@ -318,7 +314,7 @@ impl Inspector {
             ))
         }
         if level < 2 {
-            let run = p.id;
+            let run = p.key;
             let name = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
             let path = p.target.clone();
             d =
@@ -326,7 +322,7 @@ impl Inspector {
                     row().child(button(crate::locale::t("Show details"), true).on_click(
                         cx.listener(move |s, _, w, cx| {
                             s.input.update(cx, |i, cx| i.set_value(path.clone(), w, cx));
-                            s.view.query = path.to_lowercase();
+                            s.view.filter_target(&path);
                             s.view.run = Some(run);
                             s.view.filter.scope = name.clone();
                             s.view.filter.level = 2;

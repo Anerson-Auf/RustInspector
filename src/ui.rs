@@ -146,9 +146,7 @@ impl Inspector {
         window.focus(&focus, cx);
         cx.subscribe(&input, |s, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
-                s.view.filter.anchor = None;
-                s.view.query = s.input.read(cx).value().trim().to_lowercase();
-                s.view.page = 0;
+                s.view.search(&s.input.read(cx).value());
                 s.request(true, cx);
             }
         })
@@ -256,6 +254,7 @@ impl Inspector {
     fn select(&mut self, index: usize, cx: &mut Cx) {
         if let Some(p) = self.frame.rows.get(index) {
             self.view.offset = 0;
+            self.view.latest_sample = None;
             self.view.selected = Some(p.clone());
             self.frame.selected = Some(p.clone());
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -640,7 +639,7 @@ impl Inspector {
                     .unwrap_or_else(|| crate::locale::t("No longer observed").into()),
             ))
         }
-        let run = p.id;
+        let run = p.key;
         let scope = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
         pane = pane.child(
             row().flex_shrink_0().gap_1().children(
@@ -725,6 +724,10 @@ impl Inspector {
                         .when(d.older, |el| {
                             el.child(button(crate::locale::t("Older"), false).on_click(
                                 cx.listener(|s, _, _, cx| {
+                                    if s.view.offset == 0 {
+                                        s.view.latest_sample =
+                                            s.frame.detail.samples.first().map(|p| p.id);
+                                    }
                                     s.view.offset += 1;
                                     s.request(false, cx)
                                 }),
@@ -734,6 +737,9 @@ impl Inspector {
                             el.child(button(crate::locale::t("Newer"), false).on_click(
                                 cx.listener(|s, _, _, cx| {
                                     s.view.offset = s.view.offset.saturating_sub(1);
+                                    if s.view.offset == 0 {
+                                        s.view.latest_sample = None;
+                                    }
                                     s.request(false, cx)
                                 }),
                             ))
@@ -881,8 +887,10 @@ impl Inspector {
                 self.confirm = false
             } else if self.view.selected.is_some() {
                 self.close(cx)
-            } else {
-                self.input.update(cx, |i, cx| i.set_value("", window, cx))
+            } else if !self.input.read(cx).value().is_empty() || self.view.filter.exact_target {
+                self.input.update(cx, |i, cx| i.set_value("", window, cx));
+                self.view.search("");
+                self.request(true, cx);
             }
             window.focus(&self.focus, cx);
             cx.notify();
@@ -1118,7 +1126,7 @@ impl Render for Inspector {
                         d.child(
                             button(crate::locale::t("Next"), false).on_click(cx.listener(
                                 |s, _, _, cx| {
-                                    s.view.filter.anchor.get_or_insert_with(crate::now);
+                                    s.view.filter.anchor = s.frame.anchor;
                                     s.view.page += 1;
                                     s.request(true, cx)
                                 },
