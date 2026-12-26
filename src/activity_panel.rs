@@ -7,10 +7,10 @@ use crate::{
 fn result(code: Option<u32>) -> String {
     match code {
         None => "—".into(),
-        Some(0) => "Успешно".into(),
-        Some(0xc0000022) => "Нет доступа".into(),
-        Some(0xc0000034 | 0xc000003a) => "Не найдено".into(),
-        Some(0xc0000043) => "Занято".into(),
+        Some(0) => crate::locale::t("Success").into(),
+        Some(0xc0000022) => crate::locale::t("Access denied").into(),
+        Some(0xc0000034 | 0xc000003a) => crate::locale::t("Not found").into(),
+        Some(0xc0000043) => crate::locale::t("In use").into(),
         Some(code) => format!("0x{code:08X}"),
     }
 }
@@ -25,39 +25,31 @@ impl Inspector {
         let level = self.view.filter.level;
         let mut cols = vec![
             (
-                if level == 2 {
-                    "Время"
-                } else {
-                    "Последний раз"
-                },
+                if level == 2 { "Time" } else { "Last seen" },
                 if level == 2 { 105. } else { 124. },
             ),
-            ("Процесс", if narrow { 116. } else { 145. }),
+            ("Process", if narrow { 116. } else { 145. }),
         ];
         if !narrow {
             cols.push(("PID", 65.));
         }
         if level > 0 {
             cols.push((
-                if file {
-                    "Операция"
-                } else {
-                    "Протокол"
-                },
+                if file { "Operation" } else { "Protocol" },
                 if file { 128. } else { 92. },
             ));
         }
-        cols.push((if file { "Путь" } else { "Адрес" }, 0.));
+        cols.push((if file { "Path" } else { "Address" }, 0.));
         if level != 2 {
-            cols.push(("Событий", 72.));
+            cols.push(("Events", 72.));
         }
         if file {
-            cols.push(("Объём", 92.));
+            cols.push(("Size", 92.));
             if level == 2 && !narrow {
-                cols.push(("Результат", 102.));
+                cols.push(("Result", 102.));
             }
         } else {
-            cols.extend([("Вход", 85.), ("Выход", 85.)]);
+            cols.extend([("In", 85.), ("Out", 85.)]);
         }
         cols
     }
@@ -76,7 +68,7 @@ impl Inspector {
             cells.push(p.key.0.to_string())
         }
         if level > 0 {
-            cells.push(p.entry.kind.clone())
+            cells.push(crate::locale::t(&p.entry.kind).to_owned())
         }
         cells.push(p.target.clone());
         if level != 2 {
@@ -115,7 +107,7 @@ impl Inspector {
             .child(
                 row()
                     .gap_1()
-                    .child(small("Вид").mr_1())
+                    .child(small(crate::locale::t("View")).mr_1())
                     .children(LEVELS.iter().enumerate().map(|(i, &name)| {
                         chip(name, i == f.level).on_click(cx.listener(move |s, _, _, cx| {
                             s.view.filter.level = i;
@@ -130,15 +122,17 @@ impl Inspector {
                         }))
                     }))
                     .child(div().flex_1())
-                    .child(chip("Сбросить", false).on_click(cx.listener(|s, _, w, cx| {
-                        let level = s.view.filter.level;
-                        s.view.filter = Default::default();
-                        s.view.filter.level = level;
-                        s.view.run = None;
-                        s.input.update(cx, |i, cx| i.set_value("", w, cx));
-                        s.view.query.clear();
-                        s.filter_change(cx)
-                    }))),
+                    .child(chip(crate::locale::t("Reset"), false).on_click(cx.listener(
+                        |s, _, w, cx| {
+                            let level = s.view.filter.level;
+                            s.view.filter = Default::default();
+                            s.view.filter.level = level;
+                            s.view.run = None;
+                            s.input.update(cx, |i, cx| i.set_value("", w, cx));
+                            s.view.query.clear();
+                            s.filter_change(cx)
+                        },
+                    ))),
             )
             .child(
                 row()
@@ -153,9 +147,9 @@ impl Inspector {
                         d.child(
                             chip(
                                 if f.failed {
-                                    "✓ Ошибки"
+                                    crate::locale::t("✓ Errors")
                                 } else {
-                                    "Ошибки"
+                                    crate::locale::t("Errors")
                                 },
                                 f.failed,
                             )
@@ -167,18 +161,19 @@ impl Inspector {
                     }),
             );
         if self.view.run.is_some() {
-            bar = bar.child(
-                row()
-                    .gap_2()
-                    .child(small(f.scope.clone()).truncate().text_color(rgb(MINT)))
-                    .child(
-                        chip("Все процессы", false).on_click(cx.listener(|s, _, _, cx| {
-                            s.view.run = None;
-                            s.view.filter.scope.clear();
-                            s.filter_change(cx)
-                        })),
-                    ),
-            )
+            bar =
+                bar.child(
+                    row()
+                        .gap_2()
+                        .child(small(f.scope.clone()).truncate().text_color(rgb(MINT)))
+                        .child(chip(crate::locale::t("All processes"), false).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.view.run = None;
+                                s.view.filter.scope.clear();
+                                s.filter_change(cx)
+                            }),
+                        )),
+                )
         }
         bar
     }
@@ -187,9 +182,13 @@ impl Inspector {
         let level = self.view.filter.level;
         let info = &p.entry;
         let title = if level == 0 {
-            if file { "Файл" } else { "Адрес" }
+            if file {
+                crate::locale::t("File")
+            } else {
+                crate::locale::t("Address")
+            }
         } else {
-            info.kind.as_str()
+            crate::locale::t(&info.kind)
         };
         let mut d = col()
             .id(("activity-details", info.row as usize))
@@ -212,46 +211,65 @@ impl Inspector {
                             .child(title.to_string()),
                     )
                     .child(
-                        button("Закрыть", false).on_click(cx.listener(|s, _, _, cx| s.close(cx))),
+                        button(crate::locale::t("Close"), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.close(cx))),
                     ),
             )
             .child(div().child(p.target.clone()))
             .child(small(format!("{}   ·   PID {}", p.name, p.key.0)))
-            .child(small(format!("Запуск   {}", stamp(p.key.1, true))))
+            .child(small(crate::locale::localized!(
+                "Started   {}",
+                "Запуск   {}",
+                stamp(p.key.1, true)
+            )))
             .child(small(format!(
                 "{}   {}",
                 if level == 2 {
-                    "Событие"
+                    crate::locale::t("Event")
                 } else {
-                    "Последний раз"
+                    crate::locale::t("Last seen")
                 },
                 stamp(p.seen, true)
             )))
-            .when(level != 2, |d| d.child(format!("Событий   {}", info.count)));
+            .when(level != 2, |d| {
+                d.child(crate::locale::localized!(
+                    "Events   {}",
+                    "Событий   {}",
+                    info.count
+                ))
+            });
         if file {
             if p.rx > 0 {
-                d = d.child(format!("Запрошено   {}", bytes(p.rx)))
+                d = d.child(crate::locale::localized!(
+                    "Requested   {}",
+                    "Запрошено   {}",
+                    bytes(p.rx)
+                ))
             }
             if level == 2 {
                 if let Some(pos) = info.offset {
-                    d = d.child(format!("Смещение   {pos} Б"))
+                    d = d.child(crate::locale::localized!(
+                        "Offset   {pos} B",
+                        "Смещение   {pos} Б"
+                    ))
                 }
                 d = d.child(if let Some(status) = info.status {
                     format!("{}   ·   0x{status:08X}", result(Some(status)))
                 } else {
-                    "Результат недоступен".to_string()
+                    crate::locale::t("Result unavailable").to_string()
                 });
             }
         } else {
             if p.rx + p.tx > 0 {
-                d = d.child(format!(
+                d = d.child(crate::locale::localized!(
+                    "Received {}   ·   Sent {}",
                     "Принято {}   ·   Отправлено {}",
                     bytes(p.rx),
                     bytes(p.tx)
                 ))
             }
             if level == 2 && !info.extra.is_empty() {
-                d = d.child(info.extra.clone())
+                d = d.child(crate::locale::metadata(&info.extra))
             }
         }
         let target = p.target.clone();
@@ -261,18 +279,20 @@ impl Inspector {
                 .flex_shrink_0()
                 .gap_1()
                 .child(
-                    button("Копировать", false).on_click(cx.listener(move |s, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(target.clone()));
-                        s.message = "Скопировано".into();
-                        cx.notify()
-                    })),
+                    button(crate::locale::t("Copy"), false).on_click(cx.listener(
+                        move |s, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(target.clone()));
+                            s.message = crate::locale::t("Copied").into();
+                            cx.notify()
+                        },
+                    )),
                 )
                 .child(
                     button(
                         if file {
-                            "По этому пути"
+                            crate::locale::t("Filter by path")
                         } else {
-                            "По адресу"
+                            crate::locale::t("Filter by address")
                         },
                         false,
                     )
@@ -287,32 +307,33 @@ impl Inspector {
         if self.view.run.is_none() {
             let run = p.id;
             let name = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
-            d = d.child(
-                row().child(button("Только этот процесс", false).on_click(cx.listener(
+            d = d.child(row().child(
+                button(crate::locale::t("Only this process"), false).on_click(cx.listener(
                     move |s, _, _, cx| {
                         s.view.run = Some(run);
                         s.view.filter.scope = name.clone();
                         s.filter_change(cx)
                     },
-                ))),
-            )
+                )),
+            ))
         }
         if level < 2 {
             let run = p.id;
             let name = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
             let path = p.target.clone();
-            d = d.child(
-                row().child(button("Показать детали", true).on_click(cx.listener(
-                    move |s, _, w, cx| {
-                        s.input.update(cx, |i, cx| i.set_value(path.clone(), w, cx));
-                        s.view.query = path.to_lowercase();
-                        s.view.run = Some(run);
-                        s.view.filter.scope = name.clone();
-                        s.view.filter.level = 2;
-                        s.filter_change(cx)
-                    },
-                ))),
-            )
+            d =
+                d.child(
+                    row().child(button(crate::locale::t("Show details"), true).on_click(
+                        cx.listener(move |s, _, w, cx| {
+                            s.input.update(cx, |i, cx| i.set_value(path.clone(), w, cx));
+                            s.view.query = path.to_lowercase();
+                            s.view.run = Some(run);
+                            s.view.filter.scope = name.clone();
+                            s.view.filter.level = 2;
+                            s.filter_change(cx)
+                        }),
+                    )),
+                )
         }
         d
     }

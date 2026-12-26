@@ -1,10 +1,11 @@
 [package]
 name = "rustinspector"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 
 [dependencies]
+sys-locale = "0.3"
 async-channel = "2"
 tempfile = "3"
 gpui-kit = "=1.0.0"

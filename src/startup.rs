@@ -8,7 +8,7 @@ fn assess(raw: &str) -> String {
         .iter()
         .any(|d| s.contains(d))
     {
-        flags.push("Временная или общая папка");
+        flags.push(crate::locale::t("Temporary or shared folder"));
     }
     if [
         "powershell",
@@ -22,13 +22,13 @@ fn assess(raw: &str) -> String {
     .iter()
     .any(|d| s.contains(d))
     {
-        flags.push("Запуск через интерпретатор");
+        flags.push(crate::locale::t("Script host or interpreter"));
     }
     if !s.starts_with('"')
         && s.split_once(".exe")
             .is_some_and(|(path, _)| path.contains(' '))
     {
-        flags.push("Пробелы в пути без кавычек")
+        flags.push(crate::locale::t("Unquoted path with spaces"))
     }
     flags.join(" · ")
 }
@@ -36,8 +36,8 @@ fn assess(raw: &str) -> String {
 pub fn scan() -> Vec<Process> {
     let mut rows = Vec::new();
     for (root, scope) in [
-        (HKEY_CURRENT_USER, "Пользователь"),
-        (HKEY_LOCAL_MACHINE, "Система"),
+        (HKEY_CURRENT_USER, crate::locale::t("User")),
+        (HKEY_LOCAL_MACHINE, crate::locale::t("System")),
     ] {
         let hive = RegKey::predef(root);
         for dir in ["Run", "RunOnce"] {
@@ -55,7 +55,11 @@ pub fn scan() -> Vec<Process> {
                                 path,
                                 source: format!(
                                     "{scope} · {dir}{version}{}",
-                                    if disabled { " · выкл." } else { "" }
+                                    if disabled {
+                                        crate::locale::t(" · disabled")
+                                    } else {
+                                        ""
+                                    }
                                 ),
                                 ..Default::default()
                             })
@@ -66,8 +70,8 @@ pub fn scan() -> Vec<Process> {
         }
     }
     for (var, source) in [
-        ("APPDATA", "Папка пользователя"),
-        ("ProgramData", "Общая папка"),
+        ("APPDATA", crate::locale::t("User folder")),
+        ("ProgramData", crate::locale::t("Shared folder")),
     ] {
         if let Ok(base) = std::env::var(var)
             && let Ok(dir) = std::fs::read_dir(format!(
@@ -102,7 +106,7 @@ pub fn scan() -> Vec<Process> {
                     name,
                     flag: assess(&path),
                     path,
-                    source: "Служба · авто".into(),
+                    source: crate::locale::t("Service · automatic").into(),
                     ..Default::default()
                 })
             }
@@ -111,7 +115,7 @@ pub fn scan() -> Vec<Process> {
     rows.sort_by_key(|r| {
         (
             r.flag.is_empty(),
-            r.source.starts_with("Служба"),
+            r.source.starts_with(crate::locale::t("Service")),
             r.name.to_lowercase(),
         )
     });

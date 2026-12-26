@@ -24,15 +24,7 @@ pub struct Operation {
     pub status: Option<u32>,
 }
 
-pub const OPS: [&str; 7] = [
-    "Все",
-    "Открытие",
-    "Создание",
-    "Чтение",
-    "Запись",
-    "Переименование",
-    "Удаление",
-];
+pub const OPS: [&str; 7] = ["All", "Open", "Create", "Read", "Write", "Rename", "Delete"];
 
 fn drives() -> HashMap<String, String> {
     let mut result = HashMap::new();

@@ -4,14 +4,14 @@ use crate::{
 };
 use rusqlite::{Connection, Result, params};
 
-pub const LEVELS: [&str; 3] = ["Обзор", "Операции", "Детали"];
+pub const LEVELS: [&str; 3] = ["Overview", "Operations", "Details"];
 pub const PERIODS: [(&str, i64); 4] = [
-    ("15 мин", 900),
-    ("Час", 3600),
-    ("Сутки", 86400),
-    ("Всё время", 0),
+    ("15 min", 900),
+    ("1 hour", 3600),
+    ("24 hours", 86400),
+    ("All time", 0),
 ];
-pub const PROTOCOLS: [&str; 5] = ["Все", "DNS", "HTTP", "TCP", "UDP"];
+pub const PROTOCOLS: [&str; 5] = ["All", "DNS", "HTTP", "TCP", "UDP"];
 
 #[derive(Clone, Default)]
 pub struct Filter {
@@ -59,7 +59,7 @@ pub fn init(db: &Connection) -> Result<()> {
                 )?;
             }
         }
-        tx.execute_batch("UPDATE activity SET extra=trim(extra || ' · Архив за минуту',' ·'); PRAGMA user_version=1;")?;
+        tx.execute_batch("UPDATE activity SET extra=trim(extra || ' · Minute archive',' ·'); PRAGMA user_version=1;")?;
         tx.commit()?;
     }
     Ok(())
@@ -100,7 +100,7 @@ fn upgrades_archive_once() -> Result<()> {
     let rows = query(&db, &v, 4)?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].target, "example.org");
-    assert!(rows[0].entry.extra.contains("Архив"));
+    assert!(rows[0].entry.extra.contains("archive"));
     Ok(())
 }
 
@@ -191,7 +191,7 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
         "SELECT r.id,pid,born,name,parent,path,ended,target,{fields}
        FROM activity a JOIN runs r ON r.id=a.run
        WHERE file=?1 AND at BETWEEN ?2 AND ?3 AND (?4 IS NULL OR a.run=?4)
-       AND (?5='Все' OR kind=?5) AND (?6=0 OR status>=2147483648)
+       AND (?5='All' OR kind=?5) AND (?6=0 OR status>=2147483648)
        AND (?7='' OR instr(folded,?7) OR instr(lower(name),?7) OR instr(pid,?7))
        {group} ORDER BY 10 DESC,9 DESC LIMIT 501 OFFSET ?8"
     ))?;
@@ -243,7 +243,7 @@ fn levels_and_filters() -> Result<()> {
         ..Default::default()
     };
     let run = history::track(&db, &p, 2)?;
-    for (i, kind) in ["Чтение", "Чтение", "Запись"].into_iter().enumerate() {
+    for (i, kind) in ["Read", "Read", "Write"].into_iter().enumerate() {
         assert!(file(
             &db,
             files::Operation {

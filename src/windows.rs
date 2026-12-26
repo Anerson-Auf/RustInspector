@@ -108,7 +108,9 @@ fn open(key: Key, rights: u32) -> io::Result<Handle> {
             return Err(io::Error::last_os_error());
         }
         if (i64::from(start.dwHighDateTime) << 32 | i64::from(start.dwLowDateTime)) != key.1 {
-            return Err(io::Error::other("PID уже занят другим процессом"));
+            return Err(io::Error::other(crate::locale::t(
+                "This PID now belongs to another process",
+            )));
         }
         Ok(h)
     }
@@ -124,13 +126,15 @@ pub fn path(key: Key) -> Option<String> {
 
 pub fn terminate(key: Key) -> io::Result<()> {
     if key.0 <= 4 || key.0 == std::process::id() {
-        return Err(io::Error::other("Защищённый процесс"));
+        return Err(io::Error::other(crate::locale::t("Protected process")));
     }
     let h = open(key, PROCESS_TERMINATE)?;
     let mut critical = 0;
     unsafe {
         if IsProcessCritical(h.0, &mut critical) == 0 || critical != 0 {
-            return Err(io::Error::other("Нельзя исключить системный процесс"));
+            return Err(io::Error::other(crate::locale::t(
+                "Cannot rule out a critical system process",
+            )));
         }
         if TerminateProcess(h.0, 1) == 0 {
             return Err(io::Error::last_os_error());

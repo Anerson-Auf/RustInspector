@@ -75,7 +75,7 @@ pub fn run(narrow: bool) {
                         })
                         .collect();
                     s.frame.count = s.frame.rows.len();
-                    s.frame.status = "Демонстрационные данные".into();
+                    s.frame.status = crate::locale::t("Sample data").into();
                     s.frame.stats = [28.4, 48.1, 8_234_451., 1_597_164.];
                     for (j, series) in s.series.iter_mut().enumerate() {
                         for i in 0..32 {
@@ -132,6 +132,9 @@ pub fn run(narrow: bool) {
                             s.frame.selected=s.view.selected.clone()
                         }
                     })
+                }
+                if std::env::var_os("RI_SETTINGS").is_some(){
+                    inspector.update(cx,|s,_|s.settings=true)
                 }
                 window.on_next_frame(move |w, cx| {
                     w.draw(cx).clear(cx);

@@ -3,6 +3,7 @@ mod activity;
 mod events;
 mod files;
 mod history;
+mod locale;
 mod monitor;
 mod startup;
 mod update;
@@ -61,5 +62,6 @@ fn main() {
     let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
         .join("RustInspector");
     let _ = std::fs::create_dir_all(&root);
+    locale::load();
     ui::launch(root.join("history.sqlite"));
 }

@@ -23,16 +23,17 @@ const GOLD: u32 = 0xffc781;
 #[path = "activity_panel.rs"]
 mod activity_panel;
 const TABS: [(Tab, &str); 7] = [
-    (Live, "Процессы"),
-    (Past, "История"),
-    (Net, "Сеть"),
-    (Files, "Файлы"),
-    (Load, "Нагрузка"),
-    (Startup, "Автозагрузка"),
-    (Growth, "Рост памяти"),
+    (Live, "Processes"),
+    (Past, "History"),
+    (Net, "Network"),
+    (Files, "Files"),
+    (Load, "Activity"),
+    (Startup, "Startup"),
+    (Growth, "Memory growth"),
 ];
 type Cx<'a> = Context<'a, Inspector>;
 struct Inspector {
+    settings: bool,
     levels: [usize; 2],
     frame: Frame,
     view: View,
@@ -54,8 +55,13 @@ fn bytes(n: i64) -> String {
         return "—".into();
     }
     let mut value = n as f64;
-    let mut unit = "Б";
-    for u in ["КиБ", "МиБ", "ГиБ", "ТиБ"] {
+    let mut unit = crate::locale::t("B");
+    for u in [
+        crate::locale::t("KiB"),
+        crate::locale::t("MiB"),
+        crate::locale::t("GiB"),
+        crate::locale::t("TiB"),
+    ] {
         if value < 1024. {
             break;
         }
@@ -91,7 +97,7 @@ fn button(label: &'static str, selected: bool) -> Stateful<Div> {
         })
         .hover(|d| d.bg(rgb(0x27323a)))
         .active(|d| d.bg(rgb(0x30414a)))
-        .child(label)
+        .child(crate::locale::t(label))
 }
 fn graph(values: impl Iterator<Item = f32>, color: u32, w: f32, h: f32) -> Div {
     let vals: Vec<f32> = values.collect();
@@ -116,9 +122,9 @@ fn graph(values: impl Iterator<Item = f32>, color: u32, w: f32, h: f32) -> Div {
 fn load(p: &Process) -> (f32, &'static str) {
     let mut scores = [
         (p.cpu / 5., "CPU"),
-        (p.input as f32 / 1048576., "Чтение"),
-        (p.output as f32 / 1048576., "Запись"),
-        ((p.rx + p.tx) as f32 / 524288., "Сеть"),
+        (p.input as f32 / 1048576., crate::locale::t("Read")),
+        (p.output as f32 / 1048576., crate::locale::t("Write")),
+        ((p.rx + p.tx) as f32 / 524288., crate::locale::t("Network")),
     ];
     scores.sort_by(|a, b| b.0.total_cmp(&a.0));
     scores[0]
@@ -131,7 +137,9 @@ impl Inspector {
         tx: mpsc::Sender<View>,
         rx: async_channel::Receiver<Frame>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Поиск  ·  Ctrl F"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::locale::t("Search  ·  Ctrl F"))
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.subscribe(&input, |s, _, ev: &InputEvent, cx| {
@@ -170,9 +178,13 @@ impl Inspector {
         })
         .detach();
         let mut s = Self {
+            settings: false,
             levels: [0; 2],
             frame: Frame::default(),
-            view: View::default(),
+            view: View {
+                language: crate::locale::russian(),
+                ..Default::default()
+            },
             tx,
             input,
             focus,
@@ -198,7 +210,7 @@ impl Inspector {
             return;
         }
         self.updating = true;
-        self.message = "Проверяем обновления…".into();
+        self.message = crate::locale::t("Checking for updates…").into();
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
@@ -224,11 +236,12 @@ impl Inspector {
         }
         self.view.revision += 1;
         if self.tx.send(self.view.clone()).is_err() {
-            self.frame.error = "Сбор остановлен · перезапустите приложение".into()
+            self.frame.error = crate::locale::t("Collection stopped · restart RustInspector").into()
         }
         cx.notify()
     }
     fn switch(&mut self, tab: Tab, window: &mut Window, cx: &mut Cx) {
+        self.settings = false;
         if matches!(self.view.tab, Files | Net) {
             self.levels[usize::from(self.view.tab == Files)] = self.view.filter.level;
         }
@@ -295,45 +308,45 @@ impl Inspector {
 
     fn columns(&self, narrow: bool) -> Vec<(&'static str, f32)> {
         match self.view.tab {
-            Live if narrow => vec![("Процесс", 0.), ("PID", 70.), ("CPU", 74.), ("Память", 98.)],
+            Live if narrow => vec![("Process", 0.), ("PID", 70.), ("CPU", 74.), ("Memory", 98.)],
             Live => vec![
-                ("Процесс", 0.),
+                ("Process", 0.),
                 ("PID", 72.),
                 ("CPU", 76.),
-                ("Память", 104.),
-                ("Чтение/с", 102.),
-                ("Запись/с", 102.),
+                ("Memory", 104.),
+                ("Read/s", 102.),
+                ("Write/s", 102.),
                 ("TCP", 60.),
                 ("Private", 106.),
             ],
             Past => vec![
-                ("Процесс", 0.),
+                ("Process", 0.),
                 ("PID", 68.),
-                ("Запуск", 132.),
-                ("Последний раз", 136.),
-                ("Статус", 120.),
+                ("Started", 132.),
+                ("Last seen", 136.),
+                ("Status", 120.),
             ],
             Net | Files => self.activity_columns(narrow),
             Startup => vec![
-                ("Имя", 180.),
-                ("Источник", 176.),
-                ("Команда", 0.),
-                ("Проверить", 188.),
+                ("Name", 180.),
+                ("Source", 176.),
+                ("Command", 0.),
+                ("Review", 188.),
             ],
             Growth => vec![
-                ("Процесс", 0.),
+                ("Process", 0.),
                 ("PID", 72.),
                 ("Private", 110.),
-                ("Динамика", 180.),
+                ("Change", 180.),
             ],
             Load => vec![
-                ("Процесс", 0.),
+                ("Process", 0.),
                 ("PID", 68.),
-                ("Причина", 100.),
+                ("Cause", 100.),
                 ("CPU", 70.),
-                ("Чтение/с", 98.),
-                ("Запись/с", 98.),
-                ("Сеть/с", 96.),
+                ("Read/s", 98.),
+                ("Write/s", 98.),
+                ("Network/s", 96.),
             ],
         }
     }
@@ -362,11 +375,11 @@ impl Inspector {
                 stamp(p.key.1, true),
                 stamp(p.seen, true),
                 if p.ended.is_some() {
-                    "Завершён"
+                    crate::locale::t("Exited")
                 } else if p.active {
-                    "Активен"
+                    crate::locale::t("Running")
                 } else {
-                    "Неизвестно"
+                    crate::locale::t("Unknown")
                 }
                 .into(),
             ],
@@ -404,6 +417,7 @@ impl Inspector {
             .text_size(px(12.))
             .text_color(rgb(MUTED))
             .children(cols.iter().enumerate().map(|(i, &(title, width))| {
+                let title = crate::locale::t(title);
                 let sorted = tab == Live && i == self.sort;
                 cell(width)
                     .id(("sort", i))
@@ -469,7 +483,7 @@ impl Inspector {
                                             })
                                             .when(
                                                 tab == Files
-                                                    && cols[i].0 == "Результат"
+                                                    && cols[i].0 == "Result"
                                                     && p.entry
                                                         .status
                                                         .is_some_and(|s| s >= 0x80000000),
@@ -477,7 +491,10 @@ impl Inspector {
                                             )
                                             .when(
                                                 matches!(tab, Net | Files)
-                                                    && matches!(cols[i].0, "Операция" | "Протокол"),
+                                                    && matches!(
+                                                        cols[i].0,
+                                                        "Operation" | "Protocol"
+                                                    ),
                                                 |c| c.text_color(rgb(MINT)),
                                             )
                                             .child(text)
@@ -509,13 +526,13 @@ impl Inspector {
                 d.child(
                     small(
                         if self.frame.revision != self.view.revision || self.frame.count == 0 {
-                            "Получаем данные…"
+                            crate::locale::t("Loading…")
                         } else if tab==Files && !self.frame.files_enabled{
-                            "Нет записей. Для сбора файловых событий запустите RustInspector от администратора."
+                            crate::locale::t("No events. Run RustInspector as administrator to capture file activity.")
                         } else if tab == Growth && self.view.query.is_empty() {
-                            "Устойчивого роста пока нет. Для оценки нужны 10 минут наблюдений."
+                            crate::locale::t("No sustained growth detected. The first assessment takes 10 minutes.")
                         } else {
-                            "Нет записей по заданному фильтру"
+                            crate::locale::t("No matching records")
                         },
                     )
                     .p_5(),
@@ -546,12 +563,13 @@ impl Inspector {
                 row()
                     .justify_between()
                     .child(small(if startup {
-                        "АВТОЗАГРУЗКА"
+                        crate::locale::t("STARTUP")
                     } else {
-                        "ПРОЦЕСС"
+                        crate::locale::t("PROCESS")
                     }))
                     .child(
-                        button("Закрыть", false).on_click(cx.listener(|s, _, _, cx| s.close(cx))),
+                        button(crate::locale::t("Close"), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.close(cx))),
                     ),
             )
             .child(
@@ -561,31 +579,36 @@ impl Inspector {
                     .child(p.name.clone()),
             )
             .child(small(if p.path.is_empty() {
-                "Путь недоступен".into()
+                crate::locale::t("Path unavailable").into()
             } else {
                 p.path.clone()
             }));
         if !p.path.is_empty() {
             let path = p.path.clone();
             pane = pane.child(
-                row().child(button("Копировать", false).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                        s.message = "Скопировано".into();
-                        cx.notify()
-                    },
-                ))),
+                row().child(
+                    button(crate::locale::t("Copy"), false).on_click(cx.listener(
+                        move |s, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                            s.message = crate::locale::t("Copied").into();
+                            cx.notify()
+                        },
+                    )),
+                ),
             );
         }
         if !p.flag.is_empty() {
             pane = pane.child(div().text_color(rgb(GOLD)).child(p.flag.clone()))
         }
         if startup {
-            return pane.child(small(p.source.clone())).child(small(
-                "Признаки требуют ручной проверки. Команда не запускается.",
-            ));
+            return pane
+                .child(small(p.source.clone()))
+                .child(small(crate::locale::t(
+                    "Review the command manually. RustInspector never executes it.",
+                )));
         }
-        pane = pane.child(small(format!(
+        pane = pane.child(small(crate::locale::localized!(
+            "PID {}   ·   Parent {}   ·   {}",
             "PID {}   ·   Родитель {}   ·   {}",
             p.key.0,
             p.parent,
@@ -593,16 +616,20 @@ impl Inspector {
         )));
         if p.active {
             pane = pane
-                .child(small(format!(
+                .child(small(crate::locale::localized!(
+                    "{} threads   ·   {} handles",
                     "{} потоков   ·   {} дескрипторов",
-                    p.threads, p.handles
+                    p.threads,
+                    p.handles
                 )))
-                .child(small(format!(
+                .child(small(crate::locale::localized!(
+                    "I/O   ↓ {}   ↑ {}   per second",
                     "I/O   ↓ {}   ↑ {}   в секунду",
                     bytes(p.input),
                     bytes(p.output)
                 )))
-                .child(small(format!(
+                .child(small(crate::locale::localized!(
+                    "TCP {}   ·   Network   ↓ {}   ↑ {} /s",
                     "TCP {}   ·   Сеть   ↓ {}   ↑ {} /с",
                     p.peers,
                     bytes(p.rx),
@@ -611,26 +638,31 @@ impl Inspector {
         } else {
             pane = pane.child(small(
                 p.ended
-                    .map(|end| format!("Завершён {}", stamp(end, true)))
-                    .unwrap_or_else(|| "Сейчас не наблюдается".into()),
+                    .map(|end| {
+                        crate::locale::localized!("Exited {}", "Завершён {}", stamp(end, true))
+                    })
+                    .unwrap_or_else(|| crate::locale::t("No longer observed").into()),
             ))
         }
         let run = p.id;
         let scope = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
         pane = pane.child(
             row().flex_shrink_0().gap_1().children(
-                [(Net, "Сеть процесса"), (Files, "Файлы процесса")]
-                    .into_iter()
-                    .map(|(tab, label)| {
-                        let scope = scope.clone();
-                        button(label, true).on_click(cx.listener(move |s, _, w, cx| {
-                            s.switch(tab, w, cx);
-                            s.view.run = Some(run);
-                            s.view.filter.scope = scope.clone();
-                            s.view.filter.period = 3;
-                            s.request(true, cx)
-                        }))
-                    }),
+                [
+                    (Net, crate::locale::t("Process network")),
+                    (Files, crate::locale::t("Process files")),
+                ]
+                .into_iter()
+                .map(|(tab, label)| {
+                    let scope = scope.clone();
+                    button(label, true).on_click(cx.listener(move |s, _, w, cx| {
+                        s.switch(tab, w, cx);
+                        s.view.run = Some(run);
+                        s.view.filter.scope = scope.clone();
+                        s.view.filter.period = 3;
+                        s.request(true, cx)
+                    }))
+                }),
             ),
         );
         if p.active && p.key.0 > 4 && p.key.0 != std::process::id() {
@@ -640,16 +672,16 @@ impl Inspector {
                     .flex_shrink_0()
                     .mt_2()
                     .when(self.confirm, |d| {
-                        d.child(small("Несохранённые данные будут потеряны."))
+                        d.child(small(crate::locale::t("Unsaved changes will be lost.")))
                     })
                     .child(
                         row()
                             .child(
                                 button(
                                     if self.confirm {
-                                        "Да, завершить"
+                                        crate::locale::t("Confirm end")
                                     } else {
-                                        "Завершить процесс"
+                                        crate::locale::t("End process")
                                     },
                                     false,
                                 )
@@ -663,7 +695,9 @@ impl Inspector {
                                                 .is_some_and(|p| p.key == key)
                                         {
                                             s.message = windows::terminate(key)
-                                                .map(|_| "Запрос отправлен".to_string())
+                                                .map(|_| {
+                                                    crate::locale::t("Request sent").to_string()
+                                                })
                                                 .unwrap_or_else(|e| e.to_string());
                                             s.confirm = false;
                                         } else {
@@ -674,12 +708,12 @@ impl Inspector {
                                 )),
                             )
                             .when(self.confirm, |d| {
-                                d.child(button("Отмена", false).on_click(cx.listener(
-                                    |s, _, _, cx| {
+                                d.child(button(crate::locale::t("Cancel"), false).on_click(
+                                    cx.listener(|s, _, _, cx| {
                                         s.confirm = false;
                                         cx.notify()
-                                    },
-                                )))
+                                    }),
+                                ))
                             }),
                     ),
             );
@@ -693,24 +727,27 @@ impl Inspector {
                         .flex_shrink_0()
                         .gap_1()
                         .when(d.older, |el| {
-                            el.child(button("Раньше", false).on_click(cx.listener(
-                                |s, _, _, cx| {
+                            el.child(button(crate::locale::t("Older"), false).on_click(
+                                cx.listener(|s, _, _, cx| {
                                     s.view.offset += 1;
                                     s.request(false, cx)
-                                },
-                            )))
+                                }),
+                            ))
                         })
                         .when(self.view.offset > 0, |el| {
-                            el.child(button("Позже", false).on_click(cx.listener(|s, _, _, cx| {
-                                s.view.offset = s.view.offset.saturating_sub(1);
-                                s.request(false, cx)
-                            })))
+                            el.child(button(crate::locale::t("Newer"), false).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.view.offset = s.view.offset.saturating_sub(1);
+                                    s.request(false, cx)
+                                }),
+                            ))
                         }),
                 );
             }
             if let (Some(first), Some(last)) = (pts.last(), pts.first()) {
                 pane = pane.child(
-                    small(format!(
+                    small(crate::locale::localized!(
+                        "SAMPLES   {} — {}",
                         "ЗАМЕРЫ   {} — {}",
                         stamp(first.at, true),
                         stamp(last.at, false)
@@ -719,9 +756,13 @@ impl Inspector {
                 );
                 for (i, (label, value, color)) in [
                     ("CPU", format!("{:.1}%", last.cpu), MINT),
-                    ("Память", bytes(last.rss), 0x92b5ff),
+                    (crate::locale::t("Memory"), bytes(last.rss), 0x92b5ff),
                     ("Private bytes", bytes(last.private), 0xc0adff),
-                    ("I/O в секунду", bytes(last.input + last.output), GOLD),
+                    (
+                        crate::locale::t("I/O per second"),
+                        bytes(last.input + last.output),
+                        GOLD,
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -749,7 +790,7 @@ impl Inspector {
             }
             if !d.network.is_empty() {
                 pane = pane
-                    .child(small("ПОСЛЕДНИЕ ЗАПРОСЫ И СОЕДИНЕНИЯ").mt_2())
+                    .child(small(crate::locale::t("RECENT REQUESTS AND CONNECTIONS")).mt_2())
                     .children(
                         d.network
                             .iter()
@@ -759,7 +800,12 @@ impl Inspector {
             }
             if pts.len() > 1 {
                 pane = pane
-                    .child(small("ВРЕМЯ       CPU       ПАМЯТЬ       PRIVATE").mt_2())
+                    .child(
+                        small(crate::locale::t(
+                            "TIME       CPU       MEMORY       PRIVATE",
+                        ))
+                        .mt_2(),
+                    )
                     .children(pts.iter().map(|pt| {
                         small(format!(
                             "{}    {:.1}%    {}    {}",
@@ -780,8 +826,60 @@ impl Inspector {
         self.frame.selected = None;
         self.request(false, cx)
     }
+    fn preferences(&self, cx: &mut Cx) -> Div {
+        use crate::locale::{self, Language::*};
+        row()
+            .h(px(48.))
+            .px_4()
+            .gap_2()
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(small(locale::t("Language")))
+            .children(
+                [
+                    (System, "Automatic"),
+                    (English, "English"),
+                    (Russian, "Русский"),
+                ]
+                .into_iter()
+                .map(|(choice, label)| {
+                    button(label, choice == locale::choice())
+                        .when(choice == locale::choice(), |el| el.child(" ✓"))
+                        .on_click(cx.listener(move |s, _, window, cx| {
+                            if locale::save(choice).is_err() {
+                                s.message = locale::t("Could not save language").into();
+                            } else {
+                                s.message.clear();
+                                s.input.update(cx, |i, cx| {
+                                    i.set_placeholder(locale::t("Search  ·  Ctrl F"), window, cx)
+                                });
+                                s.view.language = locale::russian();
+                                s.request(s.view.tab == Startup, cx);
+                            }
+                            cx.notify()
+                        }))
+                }),
+            )
+            .child(div().flex_1())
+            .child(
+                button("Close", false)
+                    .id("close-settings")
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.settings = false;
+                        cx.notify()
+                    })),
+            )
+    }
+
     fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
+        if (key == "," && e.keystroke.modifiers.control) || (key == "escape" && self.settings) {
+            self.settings = !self.settings;
+            cx.notify();
+            return;
+        }
         if key == "escape" {
             if self.confirm {
                 self.confirm = false
@@ -827,19 +925,31 @@ impl Render for Inspector {
         let tab = self.view.tab;
         let hint = match tab {
             Files if !self.frame.files_enabled => {
-                "Чтение архива · для записи нужен ETW с правами администратора"
+                crate::locale::t("History only · run as administrator to record file events")
             }
             Files | Net => match self.view.filter.level {
-                0 => "По одному итогу на процесс и путь или адрес",
-                1 => "События одного типа за минуту",
-                _ if tab == Files => "Отдельные события · объём по запросу · результат при наличии",
-                _ => "DNS и HTTP по событиям · трафик за интервал сбора · TLS скрыт",
+                0 => crate::locale::t("One total per process and path or address"),
+                1 => crate::locale::t("Events grouped by type and minute"),
+                _ if tab == Files => {
+                    crate::locale::t("Individual events · requested size · result when available")
+                }
+                _ => crate::locale::t(
+                    "DNS and HTTP events · traffic per interval · TLS payload hidden",
+                ),
             },
-            Startup => "Run, RunOnce, папки Startup и службы · признаки для проверки",
-            Load => "Главный источник активности по CPU, I/O и сети за последний интервал",
-            Growth => "Private bytes · рост от 32 МиБ за 10 минут в 16 из 20 интервалов",
-            Past => "Последние запуски · неизвестный статус означает перерыв в наблюдении",
-            Live => "I/O включает файлы, устройства и сеть",
+            Startup => {
+                crate::locale::t("Run, RunOnce, startup folders and services · items to review")
+            }
+            Load => {
+                crate::locale::t("Dominant CPU, I/O or network activity in the latest interval")
+            }
+            Growth => crate::locale::t(
+                "Private bytes · at least 32 MiB in 10 minutes with growth in 16 of 20 intervals",
+            ),
+            Past => {
+                crate::locale::t("Recent launches · unknown status indicates a gap in monitoring")
+            }
+            Live => crate::locale::t("I/O includes files, devices and network traffic"),
         };
         let mut body = row().flex_1().overflow_hidden().items_stretch();
         let show_details = self.frame.selected.is_some();
@@ -873,7 +983,11 @@ impl Render for Inspector {
                             .child("Rust")
                             .child(div().text_color(rgb(MINT)).child("Inspector")),
                     )
-                    .child(small(format!("{} процессов", self.frame.count)))
+                    .child(small(crate::locale::localized!(
+                        "{} processes",
+                        "{} процессов",
+                        self.frame.count
+                    )))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -883,9 +997,9 @@ impl Render for Inspector {
                     .child(
                         button(
                             if self.paused {
-                                "Продолжить"
+                                crate::locale::t("Resume")
                             } else {
-                                "Пауза"
+                                crate::locale::t("Pause")
                             },
                             self.paused,
                         )
@@ -905,40 +1019,45 @@ impl Render for Inspector {
                     .border_color(rgb(LINE))
                     .bg(rgb(PANEL))
                     .children(
-                        ["CPU", "Память", "Диск / с", "Сеть / с"]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, label)| {
-                                let n = self.frame.stats[i];
-                                let color = [MINT, 0xa0bcff, GOLD, 0xc0adff][i];
-                                let value = if self.series[i].len() < 2 {
-                                    "…".to_string()
-                                } else if i < 2 {
-                                    format!("{n:.1}%")
-                                } else {
-                                    bytes(n as i64)
-                                };
-                                row()
-                                    .flex_1()
-                                    .justify_between()
-                                    .child(
-                                        col().child(small(label)).child(
-                                            div()
-                                                .text_size(px(17.))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(value),
-                                        ),
-                                    )
-                                    .when(width > 820., |d| {
-                                        d.child(graph(
-                                            std::iter::repeat_n(0., 32 - self.series[i].len())
-                                                .chain(self.series[i].iter().copied()),
-                                            color,
-                                            96.,
-                                            27.,
-                                        ))
-                                    })
-                            }),
+                        [
+                            "CPU",
+                            crate::locale::t("Memory"),
+                            crate::locale::t("Disk / s"),
+                            crate::locale::t("Network / s"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            let n = self.frame.stats[i];
+                            let color = [MINT, 0xa0bcff, GOLD, 0xc0adff][i];
+                            let value = if self.series[i].len() < 2 {
+                                "…".to_string()
+                            } else if i < 2 {
+                                format!("{n:.1}%")
+                            } else {
+                                bytes(n as i64)
+                            };
+                            row()
+                                .flex_1()
+                                .justify_between()
+                                .child(
+                                    col().child(small(label)).child(
+                                        div()
+                                            .text_size(px(17.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(value),
+                                    ),
+                                )
+                                .when(width > 820., |d| {
+                                    d.child(graph(
+                                        std::iter::repeat_n(0., 32 - self.series[i].len())
+                                            .chain(self.series[i].iter().copied()),
+                                        color,
+                                        96.,
+                                        27.,
+                                    ))
+                                })
+                        }),
                     ),
             )
             .child(row().flex_shrink_0().h(px(46.)).px_2().gap_1().children(
@@ -959,7 +1078,7 @@ impl Render for Inspector {
                     .flex_shrink_0()
                     .child(
                         small(if self.paused {
-                            "Таблица на паузе · запись продолжается"
+                            crate::locale::t("Table paused · recording continues")
                         } else {
                             hint
                         })
@@ -968,31 +1087,51 @@ impl Render for Inspector {
                     )
                     .when(tab == Files && self.frame.file_loss > 0, |d| {
                         d.child(
-                            small(format!("Без пути или пропущено  {}", self.frame.file_loss))
-                                .text_color(rgb(GOLD)),
+                            small(crate::locale::localized!(
+                                "Missing path or dropped  {}",
+                                "Без пути или пропущено  {}",
+                                self.frame.file_loss
+                            ))
+                            .text_color(rgb(GOLD)),
                         )
                     })
                     .when(self.view.page > 0 || self.frame.more, |d| {
-                        d.child(small(format!("Стр. {}", self.view.page + 1)).mx_2())
+                        d.child(
+                            small(crate::locale::localized!(
+                                "Page {}",
+                                "Стр. {}",
+                                self.view.page + 1
+                            ))
+                            .mx_2(),
+                        )
                     })
                     .when(self.view.page > 0, |d| {
-                        d.child(button("Назад", false).on_click(cx.listener(|s, _, _, cx| {
-                            s.view.page = s.view.page.saturating_sub(1);
-                            if s.view.page == 0 {
-                                s.view.filter.anchor = None;
-                            }
-                            s.request(true, cx)
-                        })))
+                        d.child(
+                            button(crate::locale::t("Back"), false).on_click(cx.listener(
+                                |s, _, _, cx| {
+                                    s.view.page = s.view.page.saturating_sub(1);
+                                    if s.view.page == 0 {
+                                        s.view.filter.anchor = None;
+                                    }
+                                    s.request(true, cx)
+                                },
+                            )),
+                        )
                     })
                     .when(self.frame.more, |d| {
-                        d.child(button("Далее", false).on_click(cx.listener(|s, _, _, cx| {
-                            s.view.filter.anchor.get_or_insert_with(crate::now);
-                            s.view.page += 1;
-                            s.request(true, cx)
-                        })))
+                        d.child(
+                            button(crate::locale::t("Next"), false).on_click(cx.listener(
+                                |s, _, _, cx| {
+                                    s.view.filter.anchor.get_or_insert_with(crate::now);
+                                    s.view.page += 1;
+                                    s.request(true, cx)
+                                },
+                            )),
+                        )
                     }),
             )
             .child(body)
+            .when(self.settings, |el| el.child(self.preferences(cx)))
             .child(
                 row()
                     .h(px(36.))
@@ -1013,8 +1152,14 @@ impl Render for Inspector {
                     )
                     .child(small(self.message.clone()).truncate())
                     .child(small(concat!("v", env!("CARGO_PKG_VERSION"))))
+                    .child(button("Settings", self.settings).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.settings = !s.settings;
+                            cx.notify()
+                        },
+                    )))
                     .child(
-                        button("Обновить", false)
+                        button(crate::locale::t("Update"), false)
                             .on_click(cx.listener(|s, _, _, cx| s.upgrade(cx))),
                     ),
             )

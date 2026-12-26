@@ -59,18 +59,18 @@ fn describe_request(mut label: String, headers: &str, status: Option<u32>) -> St
                 .to_ascii_lowercase();
             let kind = match mime.as_str() {
                 "application/json" => "JSON",
-                "application/x-www-form-urlencoded" => "форма",
+                "application/x-www-form-urlencoded" => "form",
                 "multipart/form-data" => "multipart",
-                "text/plain" => "текст",
+                "text/plain" => "text",
                 "text/xml" | "application/xml" => "XML",
-                "application/octet-stream" => "бинарные данные",
+                "application/octet-stream" => "binary",
                 _ => continue,
             };
             label.push_str(&format!(" · {kind}"));
         } else if name.eq_ignore_ascii_case("content-length")
             && let Ok(size) = value.trim().parse::<u64>()
         {
-            label.push_str(&format!(" · {size} Б"));
+            label.push_str(&format!(" · {size} B"));
         }
     }
     if let Some(code @ 100..=599) = status {
@@ -122,8 +122,12 @@ pub fn subscribe() -> Feed {
                             if id == 2 {
                                 return Some(Event::End(key));
                             }
-                            let path = string("ImageName")?;
-                            let name = path.rsplit('\\').next()?.to_string();
+                            let path = string("ImageName").unwrap_or_default();
+                            let name = if path.is_empty() {
+                                format!("PID {}", key.0)
+                            } else {
+                                path.rsplit('\\').next()?.to_string()
+                            };
                             Some(Event::Start(Box::new(Process {
                                 key,
                                 parent: p.try_parse("ParentProcessID").ok()?,
@@ -223,6 +227,6 @@ fn strips_credentials_and_query() {
             "Authorization: hidden\r\nContent-Type: application/json; charset=utf-8\r\nCookie: secret\r\nContent-Length: 42",
             Some(201)
         ),
-        "POST / · JSON · 42 Б · HTTP 201"
+        "POST / · JSON · 42 B · HTTP 201"
     );
 }

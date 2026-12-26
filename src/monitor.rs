@@ -25,6 +25,7 @@ pub enum Tab {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub language: bool,
     pub filter: activity::Filter,
     pub tab: Tab,
     pub query: String,
@@ -205,7 +206,13 @@ impl Engine {
                         .entry(p.key)
                         .or_default()
                         .push(at, p.private)
-                        .map(|delta| format!("+{} МиБ за 10 мин", delta / 1048576))
+                        .map(|delta| {
+                            crate::locale::localized!(
+                                "+{} MiB in 10 min",
+                                "+{} МиБ за 10 мин",
+                                delta / 1048576
+                            )
+                        })
                         .unwrap_or_default();
                 }
             }
@@ -285,15 +292,16 @@ impl Engine {
         self.status = if self.feed.trace.is_some() {
             let lost = self.feed.lost.load(std::sync::atomic::Ordering::Relaxed);
             if lost > 0 {
-                format!("ETW · пропущено {lost}")
+                crate::locale::localized!("ETW · {lost} dropped", "ETW · пропущено {lost}")
             } else {
                 "ETW · TCP".into()
             }
         } else {
-            "Снимки TCP · для ETW запустите от администратора".into()
+            crate::locale::t("TCP snapshots · run as administrator for ETW").into()
         };
         if tcp.is_err() {
-            self.status.push_str(" · таблица TCP недоступна")
+            self.status
+                .push_str(crate::locale::t(" · TCP table unavailable"))
         }
         Ok(())
     }
@@ -360,7 +368,10 @@ pub fn run(
         Ok(e) => e,
         Err(err) => {
             let _ = tx.send_blocking(Frame {
-                error: format!("Не удалось открыть журнал · {err}"),
+                error: crate::locale::localized!(
+                    "Cannot open history · {err}",
+                    "Не удалось открыть журнал · {err}"
+                ),
                 ..Default::default()
             });
             return;
@@ -373,7 +384,7 @@ pub fn run(
         if Instant::now() >= due {
             due = Instant::now() + INTERVAL;
             if let Err(e) = engine.tick() {
-                error = format!("Ошибка сбора · {e}")
+                error = crate::locale::localized!("Collection error · {e}", "Ошибка сбора · {e}")
             }
         }
         let mut frame = engine.frame(&view).unwrap_or_else(|e| Frame {
@@ -390,7 +401,9 @@ pub fn run(
         match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(next) => {
                 let next = rx.try_iter().last().unwrap_or(next);
-                if next.tab == Tab::Startup && view.tab != Tab::Startup {
+                if next.tab == Tab::Startup
+                    && (view.tab != Tab::Startup || view.language != next.language)
+                {
                     engine.auto = startup::scan()
                 }
                 view = next;
@@ -436,6 +449,8 @@ mod tests {
             println!("ETW unavailable, snapshots only");
             return;
         }
+        // Give the real-time consumer one flush interval after restarting a session.
+        std::thread::sleep(Duration::from_millis(1100));
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--list"])
             .creation_flags(0x08000000)
@@ -464,7 +479,7 @@ mod tests {
         let _ = child.wait();
         assert!(
             born.is_some() && born == ended,
-            "ETW did not match test process lifecycle"
+            "ETW lifecycle mismatch for {pid}, start={born:?}, exit={ended:?}"
         );
         println!("ETW lifecycle verified");
     }
