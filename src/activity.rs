@@ -18,6 +18,7 @@ pub struct Filter {
     pub level: usize,
     pub kind: usize,
     pub period: usize,
+    pub before_send: Option<i64>,
     pub failed: bool,
     pub exact_target: bool,
     pub anchor: Option<PageAnchor>,
@@ -175,9 +176,15 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
     let f = &v.filter;
     let kinds: &[&str] = if file { &files::OPS } else { &PROTOCOLS };
     let op = kinds.get(f.kind).copied().unwrap_or(kinds[0]);
-    let until = f.anchor.map_or(now, |a| a.at);
+    let until = f
+        .before_send
+        .unwrap_or_else(|| f.anchor.map_or(now, |a| a.at));
     let last_id = f.anchor.map_or(i64::MAX, |a| a.last_id);
-    let secs = PERIODS[f.period].1;
+    let secs = if f.before_send.is_some() {
+        60
+    } else {
+        PERIODS[f.period].1
+    };
     let from = if secs == 0 {
         0
     } else {
@@ -205,6 +212,7 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
        WHERE file=:file AND at BETWEEN :start AND :end AND a.id<=:last
        AND (:pid IS NULL OR (pid=:pid AND born=:born))
        AND (:op='All' OR kind=:op) AND (:failed=0 OR status>=2147483648)
+       AND (:reads=0 OR status IS NULL OR status=0)
        AND {search}
        {group} ORDER BY 10 DESC,9 DESC LIMIT 501 OFFSET :offset"
     ))?;
@@ -218,6 +226,7 @@ pub fn query(db: &Connection, v: &View, now: i64) -> Result<Vec<Process>> {
             ":born": v.run.map(|k| k.1),
             ":op": op,
             ":failed": f.failed,
+            ":reads":f.before_send.is_some() && f.kind==3 && !f.failed,
             ":query": v.query,
             ":offset": v.page as i64 * 500,
         },
@@ -322,6 +331,12 @@ fn file_filters_follow_one_run_across_views() -> Result<()> {
     assert_eq!(rows.len(), 2);
     assert_eq!((rows[0].rx, rows[1].rx, rows[1].entry.count), (32, 7, 3));
     v.run = Some(crate::Key(42, 1));
+    v.filter.before_send = Some(minute - 1);
+    v.filter.kind = 3;
+    let reads = query(&db, &v, now)?;
+    assert_eq!((reads.len(), reads[0].rx), (1, 1));
+    v.filter.before_send = None;
+    v.filter.kind = 0;
     v.filter.level = 1;
     assert_eq!(query(&db, &v, now)?.len(), 3);
     v.filter.failed = true;

@@ -3,8 +3,10 @@ mod activity;
 mod events;
 mod files;
 mod history;
+mod launch;
 mod locale;
 mod monitor;
+mod packets;
 mod startup;
 mod update;
 mod windows;
@@ -31,11 +33,13 @@ struct Key(u32, i64);
 #[derive(Default, Clone)]
 struct Process {
     entry: activity::Entry,
+    packet: Option<std::sync::Arc<packets::Packet>>,
     active: bool,
     key: Key,
     id: i64,
     name: String,
     path: String,
+    command: std::sync::Arc<str>,
     parent: u32,
     ticks: i64,
     read: i64,

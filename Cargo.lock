@@ -308,7 +308,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -319,7 +319,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1772,6 +1772,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "482e9b9608874cd691324c61fcc7cc796cf3f7d309b4a6ba4291e240e158fc6f"
 dependencies = [
  "euclid",
+]
+
+[[package]]
+name = "etherparse"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaa5bb3b19d67c4152022ccb0c7f01a040b2ae23b5a1690eb95010a7c9e4e6b1"
+dependencies = [
+ "arrayvec",
 ]
 
 [[package]]
@@ -6432,15 +6441,18 @@ dependencies = [
 
 [[package]]
 name = "rustinspector"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-channel",
  "chrono",
+ "etherparse",
  "ferrisetw",
  "gpui-kit",
  "image",
+ "libloading",
  "ntapi",
  "raw-window-handle",
+ "regex",
  "ring",
  "rusqlite",
  "semver",

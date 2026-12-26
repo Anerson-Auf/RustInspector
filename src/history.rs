@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Result, functions::FunctionFlags, 
 
 #[derive(Default, Clone)]
 pub struct Detail {
+    pub parent: Option<Process>,
     pub key: Key,
     pub older: bool,
     pub samples: Vec<Point>,
@@ -38,6 +39,8 @@ pub fn init(db: &Connection) -> Result<()> {
         id INTEGER PRIMARY KEY,pid INTEGER,born INTEGER,name TEXT,parent INTEGER,path TEXT,
         seen INTEGER,ended INTEGER,UNIQUE(pid,born));
     CREATE INDEX IF NOT EXISTS by_start ON runs(born);
+    CREATE TABLE IF NOT EXISTS commands(
+        run INTEGER PRIMARY KEY REFERENCES runs ON DELETE CASCADE, line TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS samples(
         id INTEGER PRIMARY KEY,run INTEGER REFERENCES runs ON DELETE CASCADE,
         at INTEGER,cpu REAL,rss INTEGER,private INTEGER,rd INTEGER,wr INTEGER);
@@ -53,16 +56,22 @@ pub fn init(db: &Connection) -> Result<()> {
 }
 
 pub fn track(db: &Connection, p: &Process, at: i64) -> Result<i64> {
-    db.prepare_cached(
-        "INSERT INTO runs(pid,born,name,parent,path,seen) VALUES(?,?,?,?,?,?)
+    let id = db
+        .prepare_cached(
+            "INSERT INTO runs(pid,born,name,parent,path,seen) VALUES(?,?,?,?,?,?)
         ON CONFLICT(pid,born) DO UPDATE SET seen=max(seen,excluded.seen),
         name=CASE WHEN name='' OR name='PID '||pid THEN excluded.name ELSE name END,
         path=CASE WHEN path='' THEN excluded.path ELSE path END RETURNING id",
-    )?
-    .query_row(
-        params![p.key.0, p.key.1, p.name, p.parent, p.path, at],
-        |r| r.get(0),
-    )
+        )?
+        .query_row(
+            params![p.key.0, p.key.1, p.name, p.parent, p.path, at],
+            |r| r.get(0),
+        )?;
+    if !p.command.is_empty() {
+        db.prepare_cached("INSERT OR IGNORE INTO commands(run,line) VALUES(?,?)")?
+            .execute(params![id, p.command.as_ref()])?;
+    }
+    Ok(id)
 }
 
 pub fn finish(db: &Connection, key: Key, at: i64) -> Result<()> {
@@ -146,13 +155,15 @@ fn read_run(r: &rusqlite::Row<'_>) -> Result<Process> {
         path: r.get(5)?,
         seen: r.get(6)?,
         ended: r.get(7)?,
+        command: r.get::<_, Option<String>>(8)?.unwrap_or_default().into(),
         ..Default::default()
     })
 }
 
 pub fn lookup(db: &Connection, key: Key) -> Result<Option<Process>> {
     db.prepare_cached(
-        "SELECT id,pid,born,name,parent,path,seen,ended FROM runs WHERE pid=? AND born=?",
+        "SELECT id,pid,born,name,parent,path,seen,ended,line FROM runs
+         LEFT JOIN commands ON run=id WHERE pid=? AND born=?",
     )?
     .query_row((key.0, key.1), read_run)
     .optional()
@@ -165,8 +176,9 @@ pub fn runs(
     anchor: Option<PageAnchor>,
 ) -> Result<Vec<Process>> {
     let mut stmt = db.prepare_cached(
-        "SELECT id,pid,born,name,parent,path,seen,ended FROM runs
+        "SELECT id,pid,born,name,parent,path,seen,ended,line FROM runs LEFT JOIN commands ON run=id
       WHERE id<=?3 AND (?1='' OR instr(unicode_lower(name),?1)
+          OR instr(unicode_lower(coalesce(line,'')),?1)
           OR instr(unicode_lower(path),?1) OR instr(pid,?1))
       ORDER BY born DESC,id DESC LIMIT 501 OFFSET ?2",
     )?;
@@ -254,7 +266,19 @@ pub fn detail(db: &Connection, p: &Process, offset: usize, latest: Option<i64>) 
             ))
         })?
         .collect::<Result<_>>()?;
+    let parent = if p.parent > 0 && p.parent != p.key.0 {
+        db.prepare_cached(
+            "SELECT id,pid,born,name,parent,path,seen,ended,line FROM runs
+          LEFT JOIN commands ON run=id WHERE pid=?1 AND born<=?2 AND (ended IS NULL OR ended>=?2)
+          AND seen>=?2 ORDER BY born DESC LIMIT 1",
+        )?
+        .query_row((p.parent, p.key.1), read_run)
+        .optional()?
+    } else {
+        None
+    };
     Ok(Detail {
+        parent,
         older,
         key: p.key,
         samples,

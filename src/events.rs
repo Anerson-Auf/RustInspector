@@ -130,6 +130,9 @@ pub fn subscribe() -> Feed {
                             };
                             Some(Event::Start(Box::new(Process {
                                 key,
+                                command: crate::launch::clean(
+                                    &string("CommandLine").unwrap_or_default(),
+                                ),
                                 parent: p.try_parse("ParentProcessID").ok()?,
                                 path,
                                 name,

@@ -80,6 +80,7 @@ impl View {
 
 #[derive(Default)]
 pub struct Frame {
+    pub reads: (i64, i64),
     pub anchor: Option<PageAnchor>,
     pub files_enabled: bool,
     pub file_loss: u64,
@@ -142,6 +143,11 @@ fn archive_events(
         match event {
             Event::Start(p) => {
                 history::track(db, &p, time)?;
+                if let Some(snapshot) = live.get_mut(&p.key)
+                    && snapshot.command.is_empty()
+                {
+                    snapshot.command = p.command.clone();
+                }
             }
             Event::End(key) => exits.push((key, time)),
             Event::Request(pid, target, rx, tx) => requests.push((time, pid, target, rx, tx)),
@@ -277,6 +283,7 @@ impl Engine {
             if let Some(old) = self.live.get(&p.key) {
                 p.id = old.id;
                 p.path.clone_from(&old.path);
+                p.command.clone_from(&old.command);
                 p.flag.clone_from(&old.flag);
                 p.cpu = ((p.ticks - old.ticks) as f64 / (elapsed * 100_000. * cores))
                     .clamp(0., 100.) as f32;
@@ -284,6 +291,9 @@ impl Engine {
                 p.output = rate(p.write - old.write);
             } else {
                 p.path = windows::path(p.key).unwrap_or_default();
+                if let Some(line) = windows::command(p.key) {
+                    p.command = launch::clean(&line);
+                }
                 p.id = history::track(&db, p, at)?;
                 if self.sample.is_none() {
                     let mut trend = Trend::default();
@@ -387,7 +397,14 @@ impl Engine {
             other => other.clone(),
         };
         let mut rows = match v.tab {
-            Tab::Past => history::runs(&self.db, &v.query, v.page, v.filter.anchor)?,
+            Tab::Past => {
+                if let Some(key) = v.run {
+                    history::lookup(&self.db, key)?.into_iter().collect()
+                } else {
+                    history::runs(&self.db, &v.query, v.page, v.filter.anchor)?
+                }
+            }
+            Tab::Net if v.filter.level == 3 => Vec::new(),
             Tab::Net | Tab::Files => activity::query(&self.db, v, at)?,
             Tab::Startup => self.auto.clone(),
             _ => self
@@ -408,13 +425,35 @@ impl Engine {
                 anchor = Some(PageAnchor::read(&self.db, v.tab, at)?);
             }
         }
-        let detail = match &selected {
+        let mut detail = match &selected {
             Some(p) if p.id != 0 && !matches!(v.tab, Tab::Net | Tab::Files) => {
                 history::detail(&self.db, p, v.offset, v.latest_sample)?
             }
             _ => Detail::default(),
         };
+        if detail.parent.is_none()
+            && let Some(p) = &selected
+            && p.parent != 0
+            && p.key == detail.key
+        {
+            detail.parent = self
+                .live
+                .values()
+                .find(|r| r.key.0 == p.parent && r.key.1 < p.key.1)
+                .cloned();
+        }
+        let reads = if v.tab == Tab::Net
+            && v.filter.level >= 2
+            && let Some(p) = &v.selected
+            && p.tx > 0
+            && p.id > 0
+        {
+            self.db.prepare_cached("SELECT count(DISTINCT target),coalesce(sum(rx),0) FROM activity WHERE run=?1 AND file=1 AND at BETWEEN ?2-600000000 AND ?2 AND kind='Read' AND (status IS NULL OR status=0)")?.query_row((p.id,p.seen),|r|Ok((r.get(0)?,r.get(1)?)))?
+        } else {
+            (0, 0)
+        };
         Ok(Frame {
+            reads,
             anchor,
             files_enabled: self.files.enabled(),
             file_loss: self
@@ -813,6 +852,9 @@ mod tests {
             .unwrap()
             .clone();
         assert!(!p.path.is_empty() && p.rss > 0 && p.private > 0);
+        assert!(p.command.to_lowercase().contains("rustinspector"));
+        assert!(windows::same_run(p.key));
+        assert!(!windows::same_run(Key(p.key.0, p.key.1 + 1)));
         assert!(windows::terminate(p.key).is_err());
         assert!(p.peers >= 2);
         let detail = history::detail(&engine.db, &p, 0, None).unwrap();

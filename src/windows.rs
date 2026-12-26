@@ -116,6 +116,11 @@ fn open(key: Key, rights: u32) -> io::Result<Handle> {
     }
 }
 
+pub fn command(key: Key) -> Option<String> {
+    let process = open(key, 0).ok()?;
+    crate::launch::query(process.0)
+}
+
 pub fn path(key: Key) -> Option<String> {
     let h = open(key, 0).ok()?;
     let mut buffer = [0u16; 4096];
@@ -145,20 +150,48 @@ pub fn terminate(key: Key) -> io::Result<()> {
 
 pub fn connections() -> io::Result<Vec<(u32, SocketAddr)>> {
     let mut result = Vec::new();
+    sockets(false, |pid, _, remote| {
+        if let Some(remote) = remote {
+            result.push((pid, remote))
+        }
+    })?;
+    Ok(result)
+}
+
+pub fn same_run(key: Key) -> bool {
+    open(key, 0).is_ok()
+}
+
+pub fn sockets(
+    udp: bool,
+    mut visit: impl FnMut(u32, SocketAddr, Option<SocketAddr>),
+) -> io::Result<()> {
+    let addr = |ip, port: u32| SocketAddr::new(ip, u16::from_be(port as u16));
     for family in [AF_INET, AF_INET6] {
         let mut size = 16384u32;
         let mut buf = Vec::<u32>::new();
         loop {
             buf.resize(size.div_ceil(4) as usize, 0);
             let code = unsafe {
-                GetExtendedTcpTable(
-                    buf.as_mut_ptr().cast(),
-                    &mut size,
-                    0,
-                    family as u32,
-                    TCP_TABLE_OWNER_PID_CONNECTIONS,
-                    0,
-                )
+                if udp {
+                    GetExtendedUdpTable(
+                        buf.as_mut_ptr().cast(),
+                        &mut size,
+                        0,
+                        family as u32,
+                        UDP_TABLE_OWNER_PID,
+                        0,
+                    )
+                } else {
+                    GetExtendedTcpTable(
+                        buf.as_mut_ptr().cast(),
+                        &mut size,
+                        0,
+                        family as u32,
+                        TCP_TABLE_OWNER_PID_CONNECTIONS,
+                        0,
+                    )
+                }
             };
             if code == 0 {
                 break;
@@ -168,28 +201,57 @@ pub fn connections() -> io::Result<Vec<(u32, SocketAddr)>> {
             }
         }
         for i in 0..buf[0] as usize {
-            let (pid, ip, port) = unsafe {
+            unsafe {
                 let base = buf.as_ptr().add(1);
-                if family == AF_INET {
-                    let r = &*base.cast::<MIB_TCPROW_OWNER_PID>().add(i);
-                    (
-                        r.dwOwningPid,
-                        Ipv4Addr::from(r.dwRemoteAddr.to_ne_bytes()).into(),
-                        r.dwRemotePort,
-                    )
-                } else {
-                    let r = &*base.cast::<MIB_TCP6ROW_OWNER_PID>().add(i);
-                    (
-                        r.dwOwningPid,
-                        Ipv6Addr::from(r.ucRemoteAddr).into(),
-                        r.dwRemotePort,
-                    )
+                match (udp, family) {
+                    (false, AF_INET) => {
+                        let r = &*base.cast::<MIB_TCPROW_OWNER_PID>().add(i);
+                        if r.dwOwningPid != 0 && r.dwRemotePort != 0 {
+                            visit(
+                                r.dwOwningPid,
+                                addr(
+                                    Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes()).into(),
+                                    r.dwLocalPort,
+                                ),
+                                Some(addr(
+                                    Ipv4Addr::from(r.dwRemoteAddr.to_ne_bytes()).into(),
+                                    r.dwRemotePort,
+                                )),
+                            )
+                        }
+                    }
+                    (false, _) => {
+                        let r = &*base.cast::<MIB_TCP6ROW_OWNER_PID>().add(i);
+                        if r.dwOwningPid != 0 && r.dwRemotePort != 0 {
+                            visit(
+                                r.dwOwningPid,
+                                addr(Ipv6Addr::from(r.ucLocalAddr).into(), r.dwLocalPort),
+                                Some(addr(Ipv6Addr::from(r.ucRemoteAddr).into(), r.dwRemotePort)),
+                            )
+                        }
+                    }
+                    (true, AF_INET) => {
+                        let r = &*base.cast::<MIB_UDPROW_OWNER_PID>().add(i);
+                        visit(
+                            r.dwOwningPid,
+                            addr(
+                                Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes()).into(),
+                                r.dwLocalPort,
+                            ),
+                            None,
+                        )
+                    }
+                    (true, _) => {
+                        let r = &*base.cast::<MIB_UDP6ROW_OWNER_PID>().add(i);
+                        visit(
+                            r.dwOwningPid,
+                            addr(Ipv6Addr::from(r.ucLocalAddr).into(), r.dwLocalPort),
+                            None,
+                        )
+                    }
                 }
-            };
-            if pid != 0 && port != 0 {
-                result.push((pid, SocketAddr::new(ip, u16::from_be(port as u16))))
             }
         }
     }
-    Ok(result)
+    Ok(())
 }
