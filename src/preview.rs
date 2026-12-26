@@ -24,7 +24,8 @@ pub fn run(narrow: bool) {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 let (tx, _) = mpsc::channel();
                 let (_, rx) = async_channel::bounded(2);
-                let inspector = cx.new(|cx| Inspector::new(window, cx, tx, rx));
+                let prompt=std::env::var_os("RI_PROMPT").map(|_|elevation::Prompt::new(mpsc::channel().0));
+                let inspector = cx.new(|cx| Inspector::new(window, cx, tx, rx,prompt));
                 inspector.update(cx, |s, _| {
                     let names = [
                         "rustc.exe",
@@ -191,6 +192,23 @@ pub fn run(narrow: bool) {
                             s.frame.selected=s.view.selected.clone()
                         }
                     })
+                }
+                if let Ok(mode)=std::env::var("RI_PROMPT"){
+                    inspector.update(cx,|s,cx|{
+                        match mode.as_str(){
+                            "escape"=>{
+                                s.prompt_key("escape",window,cx);
+                                assert!(s.prompt.is_none());
+                            }
+                            "secondary" => s.prompt_key("tab",window,cx),
+                            _=>{
+                                s.frame=Frame::default();
+                                s.view=View::default();
+                                s.groups.clear();
+                                s.series=Default::default();
+                            }
+                        }
+                    });
                 }
                 if std::env::var_os("RI_SETTINGS").is_some(){
                     inspector.update(cx,|s,_|s.settings=true)

@@ -46,7 +46,9 @@ The monitor matches each event to the latest known start of its PID at the event
 
 ### Coverage and limits
 
-The status bar shows the active collection mode. Start RustInspector as administrator to enable Event Tracing for Windows (ETW) when standard permissions are insufficient. Saved history remains accessible without an active trace.
+At normal startup, choose **OK** and approve the Windows UAC prompt to restart RustInspector as administrator. **Continue without elevation**, **Esc** or cancelling UAC starts basic monitoring. The prompt is skipped when already elevated and during update restarts.
+
+The status bar shows the active collection mode. Event Tracing for Windows (ETW) may require administrator rights. Saved history remains accessible without an active trace.
 
 | Source | Available information |
 | --- | --- |

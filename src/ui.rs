@@ -22,6 +22,8 @@ const MINT: u32 = 0x60debf;
 const GOLD: u32 = 0xffc781;
 #[path = "activity_panel.rs"]
 mod activity_panel;
+#[path = "elevation.rs"]
+mod elevation;
 #[path = "groups.rs"]
 mod groups;
 #[path = "icons.rs"]
@@ -42,6 +44,7 @@ const TABS: [(Tab, &str); 7] = [
 ];
 type Cx<'a> = Context<'a, Inspector>;
 struct Inspector {
+    prompt: Option<elevation::Prompt>,
     groups: groups::Groups,
     icons: icons::Icons,
     settings: bool,
@@ -193,6 +196,7 @@ impl Inspector {
         cx: &mut Cx,
         tx: mpsc::Sender<View>,
         rx: async_channel::Receiver<Frame>,
+        prompt: Option<elevation::Prompt>,
     ) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::locale::t("Search  ·  Ctrl F"))
@@ -233,6 +237,7 @@ impl Inspector {
         })
         .detach();
         let mut s = Self {
+            prompt,
             groups: groups::Groups::default(),
             icons: icons::Icons::new(cx),
             settings: false,
@@ -268,11 +273,8 @@ impl Inspector {
                     });
                 }
             });
-        } else if !cfg!(feature = "preview")
-            && !cfg!(debug_assertions)
-            && std::env::var_os("RUSTINSPECTOR_NO_UPDATE").is_none()
-        {
-            s.check_updates(false, cx)
+        } else if s.prompt.is_none() {
+            s.auto_check(cx)
         }
         s
     }
@@ -797,6 +799,11 @@ impl Inspector {
 
     fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
+        if self.prompt.is_some() {
+            self.prompt_key(key, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if (key == "," && e.keystroke.modifiers.control) || (key == "escape" && self.settings) {
             self.settings = !self.settings;
             cx.notify();
@@ -1151,6 +1158,9 @@ impl Render for Inspector {
                         d.child(small(crate::locale::t("Checking for updates…")))
                     }),
             )
+            .when_some(self.prompt.as_ref(), |d, p| {
+                d.child(self.access_prompt(p, cx))
+            })
     }
 }
 
@@ -1170,7 +1180,18 @@ pub fn launch(root: std::path::PathBuf) {
     };
     let (tx, rx) = mpsc::channel();
     let (send, frames) = async_channel::bounded(2);
-    let worker = std::thread::spawn(move || crate::monitor::run(root, rx, send));
+    let (start, wait) = mpsc::channel();
+    let prompt = if !smoke && elevation::should_offer() {
+        Some(elevation::Prompt::new(start))
+    } else {
+        let _ = start.send(());
+        None
+    };
+    let worker = std::thread::spawn(move || {
+        if wait.recv().is_ok() {
+            crate::monitor::run(root, rx, send)
+        }
+    });
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -1195,7 +1216,7 @@ pub fn launch(root: std::path::PathBuf) {
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("RustInspector");
-                let entity = cx.new(|cx| Inspector::new(window, cx, tx, frames));
+                let entity = cx.new(|cx| Inspector::new(window, cx, tx, frames, prompt));
                 if smoke {
                     let handle = entity.clone();
                     cx.spawn(async move |cx| {

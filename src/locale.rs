@@ -174,6 +174,7 @@ pub fn t(key: &str) -> &str {
         "Cannot rule out a critical system process" => "Нельзя исключить системный процесс",
         "By app" => "По приложениям",
         "By PID" => "По PID",
+        "Continue without elevation" => "Продолжить без прав",
         "Processes" => "Процессы",
         "History" => "История",
         "Network" => "Сеть",
