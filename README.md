@@ -88,7 +88,7 @@ SQLite reuses freed pages. To clear history, close the app and remove the databa
 
 ### Installation and updates
 
-1. Open the [latest private release](https://github.com/Anerson-Auf/RustInspector/releases/latest) and run the file ending in `-windows-x64-setup.exe`. You need read access to the repository.
+1. Open the [latest release](https://github.com/Anerson-Auf/RustInspector/releases/latest) and run the file ending in `-windows-x64-setup.exe`.
 2. Setup installs RustInspector for the current user under `%LOCALAPPDATA%\Programs\RustInspector` and adds a Start menu shortcut. The desktop shortcut is optional. Uninstall through **Settings → Apps**. Your history and preferences remain in `%LOCALAPPDATA%\RustInspector`.
 3. For updates, install [GitHub CLI](https://cli.github.com/) in its default Program Files location and run `gh auth login` once with an account that can read the repository.
 
@@ -117,10 +117,11 @@ cargo test --locked -p rustinspector --bin rustinspector -j 2 -- --test-threads=
 
 ### Publishing a release
 
-Push a tag matching the package version, e.g. `v0.1.3`. GitHub Actions tests the Windows binary, builds the Inno Setup installer, checks installation and removal, and uploads a private candidate. From a clean checkout at the tagged commit, run the following in PowerShell 7.4+ under the Windows profile holding the non-exportable CNG signing key.
+Push a tag matching the package version, `vX.Y.Z`. GitHub Actions tests the Windows binary, builds the Inno Setup installer, checks installation and removal, and uploads the release candidate. For public releases the signing script verifies both files with GitHub CLI against the workflow, tag and commit. From a clean checkout at the tagged commit, run the following in PowerShell 7.4+ under the Windows profile holding the non-exportable CNG signing key.
 
 ```powershell
-./packaging/windows/finish.ps1 -Version 0.1.3 -Commit (git rev-parse HEAD)
+$version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+./packaging/windows/finish.ps1 -Version $version -Commit (git rev-parse HEAD)
 ```
 
 The script verifies the revision, signs the update locally, compares each draft asset with its GitHub digest and publishes the release. Preserve the signing profile. Losing the key requires distributing a new trust key to existing installations manually.

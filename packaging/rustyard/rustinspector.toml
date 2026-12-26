@@ -1,0 +1,12 @@
+name = "RustInspector"
+repository = "https://github.com/Anerson-Auf/RustInspector"
+description = "Track CPU, memory, file and network activity by process run on Windows. Search the local history after a process exits. Live file events can require elevation."
+category = "system"
+gui = true
+icon = "https://raw.githubusercontent.com/Anerson-Auf/RustInspector/HEAD/assets/icon.png"
+keywords = ["timeline", "ETW", "performance", "PID", "monitor", "SQLite", "disk I/O"]
+
+[install.windows]
+type = "exe"
+asset_pattern = "RustInspector-*-windows-x64-setup.exe"
+arches = ["x86_64"]

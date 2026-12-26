@@ -90,7 +90,7 @@
 
 ### Установка и обновления
 
-1. Откройте [последний закрытый релиз](https://github.com/Anerson-Auf/RustInspector/releases/latest) и запустите файл с окончанием `-windows-x64-setup.exe`. Нужен доступ на чтение репозитория.
+1. Откройте [последний релиз](https://github.com/Anerson-Auf/RustInspector/releases/latest) и запустите файл с окончанием `-windows-x64-setup.exe`.
 2. Установщик поместит программу в `%LOCALAPPDATA%\Programs\RustInspector` и добавит ярлык в меню «Пуск». Ярлык на рабочем столе можно выбрать отдельно. При удалении через «Параметры → Приложения» история и настройки сохранятся в `%LOCALAPPDATA%\RustInspector`.
 3. Для обновлений установите [GitHub CLI](https://cli.github.com/) в стандартную папку Program Files и выполните `gh auth login` под учётной записью с доступом к репозиторию.
 
