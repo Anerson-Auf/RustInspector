@@ -21,6 +21,12 @@ Click a group or press **Enter** to expand it. **→** enters an open group and 
 
 Icons load in the background for visible rows from executables on local fixed drives. A letter stands in for a missing icon. Check the path before trusting a familiar name or icon.
 
+### What launched cmd.exe?
+
+Search **History** for `cmd.exe` or part of an argument. Right-click a row and choose **Launch details**. **Command line** shows the recorded arguments. **Open parent** follows the matching parent run when available. Choose **Copy command** to inspect the text elsewhere. Treat unfamiliar commands as untrusted.
+
+Right-click any process or event to narrow the list without opening its card. **Only this process** follows a single launch, even if Windows reuses its PID. Other actions match a name, exact address, file path, operation or protocol. Right-click a group to expand it or filter by name.
+
 ### Investigate a spike
 
 1. Open **Activity** while the machine is busy. The cause column shows which resource stands out for each process. **Processes** lets you sort by a specific counter.
@@ -37,12 +43,31 @@ Icons load in the background for visible rows from executables on local fixed dr
 | **Overview** | A process and one path or address, with totals for the selected period |
 | **Operations** | One minute of activity grouped by process, target and operation or protocol |
 | **Details** | A file operation, DNS or HTTP event, or transfer totals for one TCP or UDP sampling interval |
+| **Packets** (Network only) | A preview of one outbound packet with application data, captured on demand |
 
-Choose a time range and a protocol or file operation. Search by name, PID, path or address. **Errors** limits the file list to events with a known failure status. Select a row to copy the target, filter by it or open the details for that process. Filters carry over when switching views. **Reset** returns to the last 15 minutes across all processes.
+Choose a time range and a protocol or file operation. Search by name, PID, path or address. **Errors** limits the file list to events with a known failure status. Select a row to copy the target, filter by it or open the details for that process. The first three views share filters. Packets have a separate, temporary buffer. **Reset** returns to the last 15 minutes across all processes.
 
 Typed searches match part of a name, path or address regardless of case, including Cyrillic text. The path and address buttons in the event card match the exact target. Opening details for `report.txt` excludes `report.txt.bak`. Esc closes the card first, then clears the search.
 
 The monitor matches each event to the latest known start of its PID at the event time. It skips events that fall after a known exit and before the next start. A TCP connection visible in two sampling intervals counts as two observations even if neither interval reported any bytes.
+
+### Inspect outgoing packets
+
+<details>
+<summary>Packet menu and masked HTTP headers</summary>
+
+<img src="assets/packets.png" width="100%" alt="Right-click filters and HTTP headers for a sample packet">
+
+</details>
+
+1. Install [Npcap](https://npcap.com/) if needed. Other views work without it.
+2. In **Processes**, expand the app, right-click a live PID and choose **Inspect packets… → Start**. Reproduce the activity, then select **Stop**. Pause also ends capture.
+3. Select a packet to see its endpoints, HTTP/1 headers and readable payload. **Hex** displays the masked preview. Recognized encrypted and binary data show only metadata. RustInspector does not decrypt TLS or reassemble streams.
+4. When file events are available, **Overview → Process reads** shows reads in the preceding minute. Timing alone cannot establish what was sent.
+
+Each session runs for up to two minutes and keeps the latest 128 previews in memory. Each preview uses at most the first 2 KiB of application data. **Clear**, a new capture or closing the app discards the buffer. Masking can miss secrets, especially across packet boundaries. Review text before copying or sharing it.
+
+Socket ownership is sampled. Short connections, shared UDP ports, rapidly reused ports and busy adapters can lead to missing or incorrectly attributed packets. Capture uses up to four adapters and 128 source port filters per adapter.
 
 ### Coverage and limits
 
@@ -58,7 +83,7 @@ The status bar shows the active collection mode. Event Tracing for Windows (ETW)
 | WinINet and WinHTTP | Method, host or path for supported requests. Some WinINet events include payload format, length and response status |
 | Startup | Run and RunOnce keys, startup folders and automatic services. Flags highlight temporary locations, interpreters and unquoted paths with spaces |
 
-**Privacy.** The monitor records metadata locally. It does not read file contents or decrypt TLS. Request bodies, cookies, authorization headers, URL queries and fragments are excluded. Domains and paths can still reveal private information. Review the database before sharing it.
+**Privacy.** The network archive stores metadata and excludes packet previews. File events record paths and operations without opening files. Process history stores up to 4 KiB of command-line text per launch when available. Older entries and protected processes can lack arguments. Common password and token options are masked, but commands, paths and domains may still contain private information. Review the database before sharing it.
 
 **Gaps.** Monitoring runs while the app is open. Short connections and processes can fall between snapshots. Apps with their own networking stacks may expose only an address and port. File events can lack a usable path, PID or completion status. The file counter includes events dropped by the app. RustInspector excludes its own file operations. A dash means either zero or unavailable data.
 
