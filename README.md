@@ -32,6 +32,10 @@
 
 Choose a time range and a protocol or file operation. Search by name, PID, path or address. **Errors** limits the file list to events with a known failure status. Select a row to copy the target, filter by it or open the details for that process. Filters carry over when switching views. **Reset** returns to the last 15 minutes across all processes.
 
+Typed searches match part of a name, path or address regardless of case, including Cyrillic text. The path and address buttons in the event card match the exact target. Opening details for `report.txt` excludes `report.txt.bak`. Esc closes the card first, then clears the search.
+
+The monitor matches each event to the latest known start of its PID at the event time. It skips events that fall after a known exit and before the next start. A TCP connection visible in two sampling intervals counts as two observations even if neither interval reported any bytes.
+
 ### Coverage and limits
 
 The status bar shows the active collection mode. Start RustInspector as administrator to enable Event Tracing for Windows (ETW) when standard permissions are insufficient. Saved history remains accessible without an active trace.
@@ -83,6 +87,14 @@ Release builds check for a newer stable version at startup. Choose **Download** 
 **Restart and install** appears after verification. The updater checks an RSA signature covering the version and SHA-256 digest of the update, replaces the executable and reopens the app. If the new window fails to start within 90 seconds, the updater attempts to restore the previous version. The setup and portable executables do not carry an Authenticode signature.
 
 Prefer a portable copy? Keep `RustInspector.exe` under that name in a writable folder. It uses the same history and built-in update key. Switching to the installer leaves the portable copy in place.
+
+### Archive tests
+
+For archive tests with synthetic events and temporary databases, without starting ETW or sampling the host, use
+
+```powershell
+cargo test --locked -p rustinspector --bin rustinspector -j 2 -- --test-threads=1 history:: activity:: monitor::tests::archive_ monitor::tests::trend_ files::device_paths_and_object_reuse events::strips_credentials_and_query
+```
 
 ### Build
 
