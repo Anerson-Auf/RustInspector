@@ -235,10 +235,14 @@ fn trace_child_io() {
         time::{Duration, Instant},
     };
     if std::env::var_os("RI_IO_TEST_CHILD").is_some() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("inspector-test.tmp");
-        std::fs::write(&path, b"sample").unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), b"sample");
+        // Span multiple ETW flushes while the real-time consumer starts.
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(250));
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("inspector-test.tmp");
+            std::fs::write(&path, b"sample").unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), b"sample");
+        }
         return;
     }
     let feed = Capture::start();
@@ -261,15 +265,19 @@ fn trace_child_io() {
             && op.path.ends_with("inspector-test.tmp")
         {
             kinds.push(op.kind);
-            if kinds.contains(&OPS[3]) && kinds.contains(&OPS[4]) {
-                break;
-            }
+        }
+        if kinds.contains(&OPS[3]) && kinds.contains(&OPS[4]) && child.try_wait().unwrap().is_some()
+        {
+            break;
         }
     }
     if child.try_wait().unwrap().is_none() {
         let _ = child.kill();
     }
     assert!(child.wait().unwrap().success());
-    println!("File ETW events: {kinds:?}");
+    println!(
+        "File ETW events: {kinds:?}, dropped: {}",
+        feed.dropped.load(Ordering::Relaxed)
+    );
     assert!(!kinds.is_empty(), "File ETW missed the child process");
 }
