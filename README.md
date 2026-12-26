@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Anerson-Auf/RustInspector/releases/latest/download/RustInspector.exe"><strong>Download for Windows x64</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Anerson-Auf/RustInspector/releases">Releases</a>
+  <a href="https://github.com/Anerson-Auf/RustInspector/releases/latest"><strong>Windows x64 installer</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Anerson-Auf/RustInspector/releases/latest/download/RustInspector.exe">Portable EXE</a>
   &nbsp; · &nbsp; <a href="README.ru.md" lang="ru">Русский</a>
 </p>
 
@@ -74,11 +74,15 @@ SQLite reuses freed pages. To clear history, close the app and remove the databa
 
 ### Installation and updates
 
-Download the portable executable to a writable folder. This repository is private, so downloads require read access. For automatic updates install [GitHub CLI](https://cli.github.com/) under Program Files and sign in with `gh auth login`.
+1. Open the [latest private release](https://github.com/Anerson-Auf/RustInspector/releases/latest) and run the file ending in `-windows-x64-setup.exe`. You need read access to the repository.
+2. Setup installs RustInspector for the current user under `%LOCALAPPDATA%\Programs\RustInspector` and adds a Start menu shortcut. The desktop shortcut is optional. Uninstall through **Settings → Apps**. Your history and preferences remain in `%LOCALAPPDATA%\RustInspector`.
+3. For updates, install [GitHub CLI](https://cli.github.com/) in its default Program Files location and run `gh auth login` once with an account that can read the repository.
 
-Release builds check the latest stable GitHub release at startup. When a newer version is available, the updater compares the executable’s SHA-256 digest with GitHub’s release metadata before replacing the local file. Restart to use the new version. This check relies on the repository’s integrity. The executable has no separate publisher signature.
+Release builds check for a newer stable version at startup. Choose **Download** or **Later** to defer that version for 24 hours. **Update** checks immediately, even during the delay. Set `RUSTINSPECTOR_NO_UPDATE=1` to skip startup checks.
 
-Set `RUSTINSPECTOR_NO_UPDATE=1` to skip automatic checks. **Update** checks manually.
+**Restart and install** appears after verification. The updater checks an RSA signature covering the version and SHA-256 digest of the update, replaces the executable and reopens the app. If the new window fails to start within 90 seconds, the updater attempts to restore the previous version. The setup and portable executables do not carry an Authenticode signature.
+
+Prefer a portable copy? Keep `RustInspector.exe` under that name in a writable folder. It uses the same history and built-in update key. Switching to the installer leaves the portable copy in place.
 
 ### Build
 
@@ -89,4 +93,12 @@ cargo build --locked --release -p rustinspector -j 2
 cargo test --locked -p rustinspector --bin rustinspector -j 2 -- --test-threads=1
 ```
 
-To publish, match the package version in Cargo.toml and Cargo.lock to a tag such as `v0.1.2`. GitHub Actions checks the version, runs the tests and attaches `RustInspector.exe` to the release.
+### Publishing a release
+
+Push a tag matching the package version, e.g. `v0.1.3`. GitHub Actions tests the Windows binary, builds the Inno Setup installer, checks installation and removal, and uploads a private candidate. From a clean checkout at the tagged commit, run the following in PowerShell 7.4+ under the Windows profile holding the non-exportable CNG signing key.
+
+```powershell
+./packaging/windows/finish.ps1 -Version 0.1.3 -Commit (git rev-parse HEAD)
+```
+
+The script verifies the revision, signs the update locally, compares each draft asset with its GitHub digest and publishes the release. Preserve the signing profile. Losing the key requires distributing a new trust key to existing installations manually.
