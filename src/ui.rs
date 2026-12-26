@@ -6,7 +6,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
-        Theme, ThemeMode,
+        Theme, ThemeMode, TitleBar,
         input::{Input, InputEvent, InputState},
     },
     *,
@@ -28,8 +28,12 @@ mod elevation;
 mod groups;
 #[path = "icons.rs"]
 mod icons;
+#[path = "packet_panel.rs"]
+mod packet_panel;
 #[path = "process_table.rs"]
 mod process_table;
+#[path = "quick.rs"]
+mod quick;
 use process_table::{app_image, glyph};
 #[path = "update_panel.rs"]
 mod update_panel;
@@ -44,6 +48,9 @@ const TABS: [(Tab, &str); 7] = [
 ];
 type Cx<'a> = Context<'a, Inspector>;
 struct Inspector {
+    packet_candidate: Option<Process>,
+    packets: crate::packets::Session,
+    packet_part: usize,
     prompt: Option<elevation::Prompt>,
     groups: groups::Groups,
     icons: icons::Icons,
@@ -198,6 +205,23 @@ impl Inspector {
         rx: async_channel::Receiver<Frame>,
         prompt: Option<elevation::Prompt>,
     ) -> Self {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+        };
+        if let Ok(RawWindowHandle::Win32(h)) =
+            HasWindowHandle::window_handle(window).map(|h| h.as_raw())
+        {
+            let color = DWMWA_COLOR_NONE;
+            unsafe {
+                DwmSetWindowAttribute(
+                    h.hwnd.get() as _,
+                    DWMWA_BORDER_COLOR as u32,
+                    (&raw const color).cast(),
+                    size_of::<u32>() as u32,
+                );
+            }
+        }
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::locale::t("Search  ·  Ctrl F"))
         });
@@ -205,7 +229,11 @@ impl Inspector {
         window.focus(&focus, cx);
         cx.subscribe(&input, |s, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
-                s.view.search(&s.input.read(cx).value());
+                if !matches!(s.view.tab, Files | Net) {
+                    s.view.run = None;
+                }
+                let text = s.input.read(cx).value();
+                s.view.search(&text);
                 s.request(true, cx);
             }
         })
@@ -242,6 +270,9 @@ impl Inspector {
             icons: icons::Icons::new(cx),
             settings: false,
             levels: [0; 2],
+            packet_candidate: None,
+            packets: Default::default(),
+            packet_part: 0,
             frame: Frame::default(),
             view: View {
                 language: crate::locale::russian(),
@@ -314,8 +345,15 @@ impl Inspector {
     fn order(&mut self) {
         let v = &self.view;
         let rows = &mut self.frame.rows;
+        if v.tab == Net && v.filter.level == 3 {
+            *rows = self.packets.rows(v);
+            return;
+        }
         if matches!(v.tab, Past | Net | Files) {
             return;
+        }
+        if let Some(key) = v.run {
+            rows.retain(|p| p.key == key);
         }
         if v.tab == Live
             && let Ok(pid) = v.query.parse::<u32>()
@@ -324,9 +362,15 @@ impl Inspector {
             rows.retain(|p| p.key.0 == pid);
         } else if !v.query.is_empty() {
             rows.retain(|p| {
-                [&p.name, &p.path, &p.source, &p.flag]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&v.query))
+                [
+                    p.name.as_str(),
+                    p.path.as_str(),
+                    &p.source,
+                    &p.flag,
+                    &p.command,
+                ]
+                .into_iter()
+                .any(|s| s.to_lowercase().contains(&v.query))
                     || p.key.0.to_string().contains(&v.query)
             })
         }
@@ -455,6 +499,11 @@ impl Inspector {
     }
 
     fn details(&self, p: &Process, cx: &mut Cx) -> Stateful<Div> {
+        if let Some(source) = &self.view.selected
+            && let Some(packet) = &source.packet
+        {
+            return self.packet_detail(source, packet, cx);
+        }
         if matches!(self.view.tab, Net | Files)
             && let Some(source) = &self.view.selected
         {
@@ -531,6 +580,53 @@ impl Inspector {
             p.parent,
             stamp(p.key.1, true)
         )));
+        if self.frame.detail.key == p.key
+            && let Some(parent) = &self.frame.detail.parent
+        {
+            let name = parent.name.clone();
+            let parent = parent.clone();
+            pane = pane.child(
+                row()
+                    .gap_1()
+                    .child(
+                        button("Open parent", false)
+                            .on_click(cx.listener(move |s, _, w, cx| s.open_run(&parent, w, cx))),
+                    )
+                    .child(small(name).truncate()),
+            );
+        }
+        let line = p.command.clone();
+        pane = pane.child(
+            col()
+                .p_2()
+                .gap_1()
+                .bg(rgb(BG))
+                .rounded(px(7.))
+                .flex_shrink_0()
+                .child(
+                    row()
+                        .justify_between()
+                        .child(small(crate::locale::t("Command line")))
+                        .when(!line.is_empty(), |r| {
+                            r.child(
+                                button("Copy command", false)
+                                    .h(px(23.))
+                                    .text_size(px(12.))
+                                    .on_click(
+                                        cx.listener(move |s, _, _, cx| s.copy_text(&line, cx)),
+                                    ),
+                            )
+                        }),
+                )
+                .child(if p.command.is_empty() {
+                    small(crate::locale::t("Not captured"))
+                } else {
+                    div()
+                        .text_size(px(12.))
+                        .font_family("Consolas")
+                        .child(p.command.to_string())
+                }),
+        );
         if p.active {
             pane = pane
                 .child(small(crate::locale::localized!(
@@ -577,6 +673,7 @@ impl Inspector {
                         s.view.run = Some(run);
                         s.view.filter.scope = scope.clone();
                         s.view.filter.period = 3;
+                        s.view.filter.level = s.view.filter.level.min(2);
                         s.request(true, cx)
                     }))
                 }),
@@ -681,7 +778,11 @@ impl Inspector {
                 for (i, (label, value, color)) in [
                     ("CPU", format!("{:.1}%", last.cpu), MINT),
                     (crate::locale::t("Memory"), bytes(last.rss), 0x92b5ff),
-                    ("Private bytes", bytes(last.private), 0xc0adff),
+                    (
+                        crate::locale::t("Private bytes"),
+                        bytes(last.private),
+                        0xc0adff,
+                    ),
                     (
                         crate::locale::t("I/O per second"),
                         bytes(last.input + last.output),
@@ -816,7 +917,11 @@ impl Inspector {
                 self.close(cx)
             } else if self.groups.focus.take().is_some() {
                 cx.notify();
-            } else if !self.input.read(cx).value().is_empty() || self.view.filter.exact_target {
+            } else if !self.input.read(cx).value().is_empty()
+                || self.view.filter.exact_target
+                || self.view.run.is_some()
+            {
+                self.view.run = None;
                 self.input.update(cx, |i, cx| i.set_value("", window, cx));
                 self.view.search("");
                 self.request(true, cx);
@@ -843,11 +948,15 @@ impl Render for Inspector {
         let width = f32::from(window.viewport_size().width);
         let narrow = width < 850. || (self.frame.selected.is_some() && width < 1170.);
         let tab = self.view.tab;
+        let global_capture = self.packets.running() && !(tab == Net && self.view.filter.level == 3);
         let hint = match tab {
             Files if !self.frame.files_enabled => {
                 crate::locale::t("History only · run as administrator to record file events")
             }
             Files | Net => match self.view.filter.level {
+                3 => crate::locale::t(
+                    "Outgoing only · 2 min · 128 previews in RAM · may contain private data",
+                ),
                 0 => crate::locale::t("One total per process and path or address"),
                 1 => crate::locale::t("Events grouped by type and minute"),
                 _ if tab == Files => {
@@ -891,54 +1000,86 @@ impl Render for Inspector {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::keys))
             .child(
-                row()
-                    .h(px(53.))
+                div()
+                    .relative()
                     .flex_shrink_0()
-                    .px_4()
-                    .gap_3()
+                    .h(px(48.))
+                    .child(
+                        TitleBar::new()
+                            .h(px(48.))
+                            .bg(rgb(BG))
+                            .text_color(rgb(TEXT))
+                            .child(
+                                row()
+                                    .gap_3()
+                                    .pl_3()
+                                    .child(
+                                        row()
+                                            .child(brand_mark())
+                                            .text_size(px(18.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child("Rust")
+                                            .child(div().text_color(rgb(MINT)).child("Inspector")),
+                                    )
+                                    .when(!global_capture, |d| {
+                                        d.child(small(crate::locale::localized!(
+                                            "{} processes",
+                                            "{} процессов",
+                                            self.frame.count
+                                        )))
+                                    })
+                                    .when(global_capture, |d| {
+                                        d.child(button("Stop capture", true).h(px(26.)).on_click(
+                                            cx.listener(|s, _, _, cx| {
+                                                s.packets.stop();
+                                                s.request(false, cx)
+                                            }),
+                                        ))
+                                    }),
+                            ),
+                    )
                     .child(
                         row()
-                            .child(brand_mark())
-                            .text_size(px(18.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Rust")
-                            .child(div().text_color(rgb(MINT)).child("Inspector")),
-                    )
-                    .child(small(crate::locale::localized!(
-                        "{} processes",
-                        "{} процессов",
-                        self.frame.count
-                    )))
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .w(px(218.))
-                            .child(Input::new(&self.input).cleanable(true)),
-                    )
-                    .child(
-                        button(
-                            if self.paused {
-                                crate::locale::t("Resume")
-                            } else {
-                                crate::locale::t("Pause")
-                            },
-                            self.paused,
-                        )
-                        .gap_2()
-                        .bg(rgb(PANEL))
-                        .child(glyph(
-                            if self.paused {
-                                "icons/play.svg"
-                            } else {
-                                "icons/pause.svg"
-                            },
-                            14.,
-                            MINT,
-                        ))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.paused = !s.paused;
-                            cx.notify()
-                        })),
+                            .absolute()
+                            .top(px(8.))
+                            .right(px(146.))
+                            .gap_2()
+                            .occlude()
+                            .child(
+                                div()
+                                    .w(px(if width < 850. { 155. } else { 218. }))
+                                    .child(Input::new(&self.input).cleanable(true)),
+                            )
+                            .child(
+                                button(
+                                    if self.paused {
+                                        crate::locale::t("Resume")
+                                    } else {
+                                        crate::locale::t("Pause")
+                                    },
+                                    self.paused,
+                                )
+                                .gap_2()
+                                .bg(rgb(PANEL))
+                                .child(glyph(
+                                    if self.paused {
+                                        "icons/play.svg"
+                                    } else {
+                                        "icons/pause.svg"
+                                    },
+                                    14.,
+                                    MINT,
+                                ))
+                                .on_click(cx.listener(
+                                    |s, _, _, cx| {
+                                        s.paused = !s.paused;
+                                        if s.paused && s.packets.running() {
+                                            s.packets.stop()
+                                        }
+                                        cx.notify()
+                                    },
+                                )),
+                            ),
                     ),
             )
             .child(
@@ -1071,6 +1212,17 @@ impl Render for Inspector {
                                 )),
                         )
                     })
+                    .when(
+                        !matches!(tab, Net | Files) && self.view.run.is_some(),
+                        |d| {
+                            d.child(button("All processes", false).h(px(24.)).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.view.run = None;
+                                    s.request(true, cx)
+                                }),
+                            ))
+                        },
+                    )
                     .when(tab == Files && self.frame.file_loss > 0, |d| {
                         d.child(
                             small(crate::locale::localized!(
@@ -1212,7 +1364,7 @@ pub fn launch(root: std::path::PathBuf) {
                     size(px(1180.), px(740.)),
                     cx,
                 ))),
-                ..Default::default()
+                ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("RustInspector");

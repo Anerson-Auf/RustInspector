@@ -90,6 +90,57 @@ pub fn t(key: &str) -> &str {
         return key;
     }
     match key {
+        "Command line" => "Командная строка",
+        "Copy command" => "Копировать команду",
+        "Open parent" => "Открыть родителя",
+        "Not captured" => "Команда недоступна",
+        "Collapse group" => "Свернуть группу",
+        "Expand group" => "Развернуть группу",
+        "Only this operation" => "Только эта операция",
+        "Only this protocol" => "Только этот протокол",
+        "Filter by name" => "По имени",
+        "Reset filters" => "Сбросить фильтры",
+        "Launch details" => "Параметры запуска",
+        "Inspect packets…" => "Посмотреть пакеты…",
+        "Copy file path" => "Копировать путь к файлу",
+        "Copy address" => "Копировать адрес",
+        "Copy packet preview" => "Копировать предпросмотр",
+        "Copy PID" => "Копировать PID",
+        "Copy executable path" => "Копировать путь к программе",
+        "Copy name" => "Копировать имя",
+        "Packets" => "Пакеты",
+        "Headers" => "Заголовки",
+        "Payload" => "Данные",
+        "Local" => "Источник",
+        "Stop capture" => "Стоп",
+        "Choose process" => "Выбрать процесс",
+        "Right-click a live process → Inspect packets… → Start" => {
+            "ПКМ по запущенному процессу → Посмотреть пакеты… → Начать"
+        }
+        "Outgoing only · 2 min · 128 previews in RAM · may contain private data" => {
+            "Исходящие · 2 мин · 128 пакетов в ОЗУ · возможны личные данные"
+        }
+        "Recording" => "Запись",
+        "Stopped" => "Остановлено",
+        "Stop" => "Стоп",
+        "Start" => "Начать",
+        "Clear" => "Очистить",
+        "Process reads" => "Чтение файлов",
+        "Reads do not prove these files were sent." => "Чтение не доказывает отправку этих файлов.",
+        "Encrypted or binary · content hidden" => {
+            "Шифрование или двоичные данные · содержимое скрыто"
+        }
+        "Text preview · masking is best effort" => {
+            "Открытый текст · часть секретов может остаться видимой"
+        }
+        "Hex of masked preview" => "Hex после маскирования",
+        "No data in this packet" => "В пакете нет таких данных",
+        "First 2 KiB only" => "Только первые 2 КиБ",
+        "Install Npcap to inspect packets" => "Для пакетов нужен Npcap",
+        "Npcap unavailable · check permissions" => "Нет доступа к Npcap · проверьте права",
+        "Socket table unavailable" => "Таблица соединений недоступна",
+        "Capture unavailable" => "Не удалось начать запись",
+        "Process ended or inaccessible" => "Процесс завершён или недоступен",
         "Program Files is unavailable" => "Нет Program Files",
         "Install GitHub CLI for updates" => "Для обновления установите GitHub CLI",
         "Check release access and run gh auth login" => {
@@ -193,6 +244,8 @@ pub fn t(key: &str) -> &str {
             "Сбор остановлен · перезапустите приложение"
         }
         "Memory" => "Память",
+        "Private" => "Частная",
+        "Private bytes" => "Частная память",
         "Read/s" => "Чтение/с",
         "Write/s" => "Запись/с",
         "Started" => "Запуск",
@@ -233,7 +286,7 @@ pub fn t(key: &str) -> &str {
         "Newer" => "Позже",
         "I/O per second" => "I/O в секунду",
         "RECENT REQUESTS AND CONNECTIONS" => "ПОСЛЕДНИЕ ЗАПРОСЫ И СОЕДИНЕНИЯ",
-        "TIME       CPU       MEMORY       PRIVATE" => "ВРЕМЯ       CPU       ПАМЯТЬ       PRIVATE",
+        "TIME       CPU       MEMORY       PRIVATE" => "ВРЕМЯ       CPU       ПАМЯТЬ       ЧАСТНАЯ",
         "History only · run as administrator to record file events" => {
             "Чтение архива · для записи нужен ETW с правами администратора"
         }
@@ -254,7 +307,7 @@ pub fn t(key: &str) -> &str {
             "Главный источник активности по CPU, I/O и сети за последний интервал"
         }
         "Private bytes · at least 32 MiB in 10 minutes with growth in 16 of 20 intervals" => {
-            "Private bytes · рост от 32 МиБ за 10 минут в 16 из 20 интервалов"
+            "Частная память · рост от 32 МиБ за 10 минут в 16 из 20 интервалов"
         }
         "Recent launches · unknown status indicates a gap in monitoring" => {
             "Последние запуски · неизвестный статус означает перерыв в наблюдении"

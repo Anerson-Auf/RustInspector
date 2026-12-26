@@ -19,7 +19,7 @@ pub fn run(narrow: bool) {
                     },
                     cx,
                 ))),
-                ..Default::default()
+                ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
                 let (tx, _) = mpsc::channel();
@@ -115,6 +115,8 @@ pub fn run(narrow: bool) {
                         s.groups.flat=std::env::var_os("RI_FLAT").is_some();
                         s.groups.open.insert(s.frame.rows[2].path.to_lowercase());
                         p=s.frame.rows[3].clone();
+                        p.command=r#"C:\Windows\explorer.exe /select,"D:\Projects\Report.txt""#.into();
+                        s.frame.rows[3].command=p.command.clone();
                         s.order();
                     }
                     s.frame.detail.key = p.key;
@@ -187,7 +189,12 @@ pub fn run(narrow: bool) {
                                 if matches!(i%6,2|3){p.rx=1024*(i as i64+1);p.entry.offset=Some(0)}
                             }else{p.rx=2048;p.tx=128;}
                         }
-                        if !narrow && s.view.filter.level==2{
+                        if mode=="packets"{
+                            s.view.filter.level=3;
+                            s.packets.demo(s.frame.rows[3].clone());
+                            s.order();s.packet_part=1;
+                        }
+                        if !narrow && s.view.filter.level>=2{
                             s.view.selected=Some(s.frame.rows[3].clone());
                             s.frame.selected=s.view.selected.clone()
                         }
@@ -218,6 +225,13 @@ pub fn run(narrow: bool) {
                 }
                 window.on_next_frame(move |w, cx| {
                     w.draw(cx).clear(cx);
+                    if std::env::var_os("RI_MENU").is_some(){
+                        let position=point(px(if narrow{667.}else{282.}),px(if narrow{421.}else{318.}));
+                        w.simulate_mouse_move(position,cx);
+                        w.dispatch_event(PlatformInput::MouseDown(MouseDownEvent{button:MouseButton::Right,position,click_count:1,..Default::default()}),cx);
+                    }
+                    w.on_next_frame(move|w,cx|{
+                    w.draw(cx).clear(cx);
                     let result = w.render_to_image().map(|im| {
                         im.save(if narrow {
                             ".check.small.png"
@@ -230,6 +244,8 @@ pub fn run(narrow: bool) {
                         format!("{result:?} {:?}", w.viewport_size()),
                     );
                     cx.quit()
+                    });
+                    w.refresh();
                 });
                 inspector
             })

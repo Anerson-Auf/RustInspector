@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::menu::ContextMenuExt;
 use groups::Item;
 
 pub(super) fn glyph(path: &'static str, side: f32, color: u32) -> Svg {
@@ -272,6 +273,7 @@ impl Inspector {
                         let selected = s.chosen(item);
                         let key = p.key;
                         let group = matches!(item, Item::Group(_));
+                        let context = s.row_menu(p, group, cx);
                         let event = p.entry.row;
                         let mut data = s.cells(p, narrow);
                         if group {
@@ -375,7 +377,9 @@ impl Inspector {
                                             s.activate(index, true, cx)
                                         }
                                     }
-                                })),
+                                }))
+                                .context_menu(context)
+                                .occlude(true),
                         )
                     })
                     .collect()
@@ -393,6 +397,8 @@ impl Inspector {
                     small(
                         if self.frame.revision != self.view.revision || self.frame.count == 0 {
                             crate::locale::t("Loading…")
+                        }else if tab==Net && self.view.filter.level==3 && self.packets.owner.is_none(){
+                            crate::locale::t("Right-click a live process → Inspect packets… → Start")
                         } else if tab==Files && !self.frame.files_enabled{
                             crate::locale::t("No events. Run RustInspector as administrator to capture file activity.")
                         } else if tab == Growth && self.view.query.is_empty() {
