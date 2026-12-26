@@ -13,6 +13,14 @@
 
 <img src="assets/window.png" width="100%" alt="Processes and the selected run’s CPU and memory charts using sample data">
 
+### Find an app or a single PID
+
+**Processes → By app** groups running processes by executable path. Each group shows its process count and totals for CPU, memory, I/O and TCP connections. The memory column sums working sets, so shared pages can count more than once. Files with the same name in different folders stay separate, as do processes whose path Windows cannot provide.
+
+Click a group or press **Enter** to expand it. **→** enters an open group and **←** returns to its header. Select a PID to inspect its own history or end that process. Use **By PID** for a flat list. An exact PID in the search box takes priority over partial matches.
+
+Icons load in the background for visible rows from executables on local fixed drives. A letter stands in for a missing icon. Check the path before trusting a familiar name or icon.
+
 ### Investigate a spike
 
 1. Open **Activity** while the machine is busy. The cause column shows which resource stands out for each process. **Processes** lets you sort by a specific counter.
