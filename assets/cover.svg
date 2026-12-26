@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="210" viewBox="0 0 1200 210">
+ <rect width="1200" height="210" rx="18" fill="#101418"/>
+ <text x="66" y="130" font-family="Segoe UI,Arial,sans-serif" font-size="74" font-weight="600" letter-spacing="-3" fill="#eef2f6">RustInspector</text>
+ <path stroke="#273136" d="M624 63H1132 M624 105H1132 M624 147H1132"/>
+ <path stroke="#57ddbd" stroke-width="4" fill="none" stroke-linejoin="round" d="M624 145h72l28-23 26 9 44-39 24 24 29-8 43-59 35 92 32-27 21 9 44-39 26 21h84"/>
+ <circle cx="1132" cy="105" r="7" fill="#57ddbd"/>
+</svg>

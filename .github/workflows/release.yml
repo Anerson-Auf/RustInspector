@@ -1,0 +1,30 @@
+name: Windows release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check release version
+        run: |
+          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          if ("v$($package.version)" -cne $env:GITHUB_REF_NAME) { throw "Version mismatch" }
+      - run: cargo test --locked --release -p rustinspector --bin rustinspector -- --test-threads=1 --nocapture
+      - run: cargo build --locked --release -p rustinspector --bin rustinspector
+      - name: Publish portable executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item target/release/rustinspector.exe RustInspector.exe
+          Get-FileHash RustInspector.exe -Algorithm SHA256
+          gh release create $env:GITHUB_REF_NAME RustInspector.exe --verify-tag --title "RustInspector $env:GITHUB_REF_NAME" --generate-notes
