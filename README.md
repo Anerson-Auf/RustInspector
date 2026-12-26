@@ -1,88 +1,92 @@
 <img src="assets/cover.svg" width="100%" alt="RustInspector">
 
 <p align="center">
-  <strong>Диспетчер процессов с локальной историей для Windows x64</strong><br>
-  Кто занял процессор, куда подключался и что делал перед завершением.
+  <strong>A Windows process monitor with a local timeline</strong><br>
+  Find the process behind a spike and see which files and hosts it touched, even after it exits.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Anerson-Auf/RustInspector/releases/latest/download/RustInspector.exe"><strong>Скачать RustInspector.exe</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Anerson-Auf/RustInspector/releases">Версии</a>
-  &nbsp; · &nbsp; <a href="#сборка">Сборка</a>
+  <a href="https://github.com/Anerson-Auf/RustInspector/releases/latest/download/RustInspector.exe"><strong>Download for Windows x64</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Anerson-Auf/RustInspector/releases">Releases</a>
+  &nbsp; · &nbsp; <a href="README.ru.md" lang="ru">Русский</a>
 </p>
 
-<img src="assets/window.png" width="100%" alt="Таблица процессов и графики выбранного запуска на демонстрационных данных">
+<img src="assets/window.png" width="100%" alt="Processes and the selected run’s CPU and memory charts using sample data">
 
-### Как найти источник нагрузки
+### Investigate a spike
 
-1. Откройте **Нагрузка** во время всплеска. Для каждого процесса указано, что выделяется сильнее всего. Порядок учитывает CPU, чтение, запись и сетевой обмен. Это подсказка для разбора, а не технический диагноз.
-2. Выберите строку. Сверьте путь, родительский PID и время запуска. В панели ниже доступны графики и замеры. Вкладка **Процессы** поддерживает сортировку по заголовкам.
-3. Если процесс уже исчез, поищите имя или PID в **Истории**. У каждого запуска собственная запись, даже если Windows повторно выдала тот же PID. «Неизвестно» означает, что момент завершения установить не удалось.
-4. Нажмите **Сеть процесса** или **Файлы процесса** в карточке. Откроется история выбранного запуска за всё доступное время. Кнопка **Все процессы** снимает ограничение по запуску.
+1. Open **Activity** while the machine is busy. The cause column shows which resource stands out for each process. **Processes** lets you sort by a specific counter.
+2. Select a row to check its executable path, parent PID and start time. Scroll through the samples to see how CPU, working set, private bytes and I/O changed.
+3. If the process has already exited, search **History** by name or PID. Each launch has its own record. A reused PID starts a separate timeline. An unknown status means monitoring missed the exit.
+4. Choose **Process files** or **Process network** to follow just that run. **All processes** removes the run filter.
 
-### Сеть и файлы
+### From overview to individual events
 
-<img src="assets/files.png" width="100%" alt="Файловая активность с фильтрами и деталями операции записи на демонстрационных данных">
+<img src="assets/files.png" width="100%" alt="File activity filtered by time and operation with a selected write event, using sample data">
 
-| Вид | Что попадёт в строку |
+| View | Each row shows |
 | --- | --- |
-| **Обзор** | Один путь или адрес за выбранный период для одного запуска, число наблюдений и общий объём |
-| **Операции** | Минутная сводка для одного пути или адреса с разбивкой по операции или протоколу |
-| **Детали** | Отдельная файловая операция, DNS- или HTTP-событие, интервал трафика TCP или UDP. Время отображается с миллисекундами |
+| **Overview** | A process and one path or address, with totals for the selected period |
+| **Operations** | One minute of activity grouped by process, target and operation or protocol |
+| **Details** | A file operation, DNS or HTTP event, or transfer totals for one TCP or UDP sampling interval |
 
-Выберите период и тип события. Поиск работает по пути, адресу, имени процесса и PID. В **Файлах** фильтр **Ошибки** оставит операции с известным кодом сбоя. В карточке события можно скопировать путь, ограничить выборку процессом или перейти к деталям. При смене вида фильтры сохраняются. **Сбросить** вернёт последние 15 минут по всем процессам.
+Choose a time range and a protocol or file operation. Search by name, PID, path or address. **Errors** limits the file list to events with a known failure status. Select a row to copy the target, filter by it or open the details for that process. Filters carry over when switching views. **Reset** returns to the last 15 minutes across all processes.
 
-Файловый журнал требует доступа к ETW. Обычно для этого нужен запуск от администратора. Без прав доступен ранее записанный архив. RustInspector отслеживает открытие, создание, чтение, запись, переименование и удаление. Объём означает запрошенное число байтов. Смещение и NTSTATUS доступны, когда Windows передала нужные поля и удалось связать событие с завершением операции. Прочерк в результате означает, что исход неизвестен. Содержимое файлов не читается. Собственные операции RustInspector исключены.
+### Coverage and limits
 
-События без распознанного пути или процесса могут быть пропущены. Счётчик над таблицей учитывает потери в приложении. При большой активности старые записи вытесняются раньше. Режимы меняют отображение одного журнала, поэтому можно сначала заметить необычный адрес в обзоре, затем исследовать подробности.
+The status bar shows the active collection mode. Start RustInspector as administrator to enable Event Tracing for Windows (ETW) when standard permissions are insufficient. Saved history remains accessible without an active trace.
 
-### Что видно в журнале
-
-| Источник | Наблюдения |
+| Source | Available information |
 | --- | --- |
-| Снимки Windows каждые 2 секунды | Процессы, память, CPU, счётчики I/O, удалённые TCP-адреса IPv4 и IPv6 |
-| ETW при наличии прав | Старт и завершение между снимками, трафик TCP и UDP, имена и типы запросов системного DNS |
-| WinINet и WinHTTP | Для доступных событий — метод, адрес или путь. В отдельных событиях WinINet также доступны формат, размер и статус |
-| Автозагрузка | Run и RunOnce, папки Startup, автоматически запускаемые службы. Отмечаются временные пути, интерпретаторы и пробелы в пути без кавычек |
+| Windows snapshots every 2 seconds | Running processes, CPU, memory, process I/O, volume and interface throughput, remote IPv4 and IPv6 TCP endpoints |
+| Kernel and DNS events | Short-lived processes between samples, TCP and UDP traffic, system DNS query names and types |
+| Kernel file events | Open, create, read, write, rename and delete activity. Requested size, offset and NTSTATUS appear when Windows supplies them and completion can be matched |
+| WinINet and WinHTTP | Method, host or path for supported requests. Some WinINet events include payload format, length and response status |
+| Startup | Run and RunOnce keys, startup folders and automatic services. Flags highlight temporary locations, interpreters and unquoted paths with spaces |
 
-Внизу окна указан режим сбора. Для ETW могут потребоваться права администратора. Без него процессы и соединения короче интервала опроса могут пройти незамеченными. При переполнении очереди отображается число пропущенных событий. История пополняется, пока приложение работает. Начало запуска может предшествовать первому замеру.
+**Privacy.** The monitor records metadata locally. It does not read file contents or decrypt TLS. Request bodies, cookies, authorization headers, URL queries and fragments are excluded. Domains and paths can still reveal private information. Review the database before sharing it.
 
-Браузеры и приложения со своим сетевым стеком могут оставить только адрес и порт. RustInspector не расшифровывает TLS. Тела запросов, значения заголовков авторизации, cookie, query string и фрагменты URL в базу не пишутся. Домены и пути сами могут содержать личные данные. Учитывайте это перед передачей журнала.
+**Gaps.** Monitoring runs while the app is open. Short connections and processes can fall between snapshots. Apps with their own networking stacks may expose only an address and port. File events can lack a usable path, PID or completion status. The file counter includes events dropped by the app. RustInspector excludes its own file operations. A dash means either zero or unavailable data.
 
-Сводка **Диск** показывает суммарное чтение и запись по томам. I/O процесса включает также устройства и сеть. Для ранжирования активности приняты ориентиры 5% CPU, 1 МиБ/с чтения или записи и 512 КиБ/с сети. В таблице отображается наибольшая из нормированных величин в виде названия ресурса. Прочерк означает нулевое значение или отсутствие счётчика.
+**Interpreting load.** The disk figure sums volume traffic. Process I/O can include devices and network traffic. Activity ranks each process by its largest relative contribution against reference values of 5% CPU, 1 MiB/s reads or writes and 512 KiB/s network traffic. These signals help prioritize investigation. Windows may hide activity from user-mode monitoring, and the app cannot establish whether a process is malicious.
 
-### Рост памяти
+**Memory growth.** A sample is saved every 30 seconds. A process appears under **Memory growth** when private bytes grow by at least 32 MiB over ten minutes with increases in at least 16 of 20 intervals. A gap longer than 90 seconds resets the estimate. Check whether growth continues at idle, since a warming cache can look similar.
 
-Каждые 30 секунд сохраняется замер. Если private bytes выросли хотя бы на 32 МиБ за 10 минут и увеличивались в 16 из 20 интервалов, процесс попадает в **Рост памяти**. Разрыв дольше 90 секунд сбрасывает оценку. Сопоставьте рост с нагрузкой и повторите наблюдение в простое. Подобный график бывает у прогревающегося кэша.
+### Language and controls
 
-Автозагрузка и история помогают искать аномалии. Они не гарантируют обнаружение вредоносного ПО или процессов, скрытых от Windows. Перед завершением процесса сохраните данные. RustInspector запрашивает подтверждение и проверяет время создания и признак критического процесса.
+The first launch follows the Windows display language. Russian locales use Russian, all other locales fall back to English. Choose **Settings → Language → Automatic**, **English** or **Русский**. Changes apply immediately and persist across launches.
 
-### Хранение и управление
-
-Журнал SQLite находится в `%LOCALAPPDATA%\RustInspector\history.sqlite`. Данные остаются на компьютере. Срок хранения — до семи дней. Раз в 30 секунд приложение оставляет до 100 тысяч событий каждого журнала, файлового и сетевого. Каждые пять минут ограничивает историю замеров последними 1,2 млн записей, а сетевые сводки в карточках процессов — 150 тысячами записей. Завершённые запуски за пределами последних 50 тысяч идентификаторов удаляются вместе с зависимыми данными. Файл базы повторно использует свободные страницы. Для полной очистки закройте приложение и удалите `history.sqlite` вместе с соседними файлами `-wal` и `-shm`, если они остались.
-
-| Клавиши | Действие |
+| Shortcut | Action |
 | --- | --- |
-| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Найти процесс, адрес или запись автозагрузки в текущем разделе |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>7</kbd> | Перейти к разделу |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Выбрать строку в таблице |
-| <kbd>Esc</kbd> | Отменить подтверждение, закрыть карточку или очистить поиск |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search the current tab |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>7</kbd> | Switch tabs |
+| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Toggle settings |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move the table selection |
+| <kbd>Esc</kbd> | Close settings, cancel confirmation, close details or clear search |
 
-**Пауза** фиксирует таблицу для чтения. Запись продолжается.
+**Pause** freezes the table while collection continues. Ending a process requires confirmation. RustInspector rechecks the creation time and critical-process flag before termination. Save any open work first.
 
-### Обновления
+### Storage
 
-Скачайте EXE из закрытого репозитория и положите в папку, доступную для записи. GitHub требует авторизацию и право чтения репозитория. Для автообновления установите [GitHub CLI](https://cli.github.com/) в стандартную папку Program Files и выполните `gh auth login`.
+History lives in `%LOCALAPPDATA%\RustInspector\history.sqlite`. Records expire after seven days or sooner under heavy activity. Every 30 seconds, file and network logs are trimmed to 100,000 rows each. Every five minutes, resource samples are trimmed to 1.2 million rows and connection summaries to 150,000 rows. Completed runs outside the latest 50,000 IDs are removed with their dependent records.
 
-При запуске релизной версии RustInspector обращается через GitHub CLI к последнему стабильному релизу. Если версия новее, приложение сверяет SHA-256 с метаданными GitHub и заменяет EXE. Изменения вступят в силу при следующем запуске. Доверие к обновлению основано на доступе к репозиторию. Независимой подписи издателя нет. Чтобы отключить автоматическую проверку, задайте переменную окружения `RUSTINSPECTOR_NO_UPDATE=1`. Кнопка **Обновить** запускает проверку вручную.
+SQLite reuses freed pages. To clear history, close the app and remove the database and any adjacent `history.sqlite-wal` and `history.sqlite-shm` files. The language preference is stored separately.
 
-### Сборка
+### Installation and updates
 
-Windows x64, Rust MSVC, Visual Studio Build Tools с C++ и Windows SDK. Интерфейс использует GPUI через gpui-kit. SQLite собирается из исходников.
+Download the portable executable to a writable folder. This repository is private, so downloads require read access. For automatic updates install [GitHub CLI](https://cli.github.com/) under Program Files and sign in with `gh auth login`.
+
+Release builds check the latest stable GitHub release at startup. When a newer version is available, the updater compares the executable’s SHA-256 digest with GitHub’s release metadata before replacing the local file. Restart to use the new version. This check relies on the repository’s integrity. The executable has no separate publisher signature.
+
+Set `RUSTINSPECTOR_NO_UPDATE=1` to skip automatic checks. **Update** checks manually.
+
+### Build
+
+Use Rust for Windows x64 MSVC, Visual Studio Build Tools with C++ support and the Windows SDK. The desktop UI uses GPUI through gpui-kit. SQLite builds from source.
 
 ```powershell
 cargo build --locked --release -p rustinspector -j 2
 cargo test --locked -p rustinspector --bin rustinspector -j 2 -- --test-threads=1
 ```
 
-Для публикации версия в Cargo.toml и Cargo.lock должна совпадать с тегом вида `v0.1.0`. GitHub Actions проверяет версию, выполняет тесты и прикрепляет к релизу `RustInspector.exe`.
+To publish, match the package version in Cargo.toml and Cargo.lock to a tag such as `v0.1.2`. GitHub Actions checks the version, runs the tests and attaches `RustInspector.exe` to the release.
