@@ -22,6 +22,13 @@ const MINT: u32 = 0x60debf;
 const GOLD: u32 = 0xffc781;
 #[path = "activity_panel.rs"]
 mod activity_panel;
+#[path = "groups.rs"]
+mod groups;
+#[path = "icons.rs"]
+mod icons;
+#[path = "process_table.rs"]
+mod process_table;
+use process_table::{app_image, glyph};
 #[path = "update_panel.rs"]
 mod update_panel;
 const TABS: [(Tab, &str); 7] = [
@@ -35,6 +42,8 @@ const TABS: [(Tab, &str); 7] = [
 ];
 type Cx<'a> = Context<'a, Inspector>;
 struct Inspector {
+    groups: groups::Groups,
+    icons: icons::Icons,
     settings: bool,
     levels: [usize; 2],
     frame: Frame,
@@ -101,24 +110,70 @@ fn button(label: &'static str, selected: bool) -> Stateful<Div> {
         .active(|d| d.bg(rgb(0x30414a)))
         .child(crate::locale::t(label))
 }
-fn graph(values: impl Iterator<Item = f32>, color: u32, w: f32, h: f32) -> Div {
-    let vals: Vec<f32> = values.collect();
-    let max = vals.iter().copied().fold(0.01, f32::max);
-    let step = w / vals.len().max(1) as f32;
-    row()
-        .w(px(w))
-        .h(px(h))
-        .items_end()
-        .justify_end()
-        .overflow_hidden()
-        .children(vals.into_iter().map(|n| {
-            div()
-                .w(px((step - 1.).max(1.)))
-                .mr(px(1.))
-                .h(px((n / max * h).max(1.)))
-                .rounded_t(px(1.))
-                .bg(rgb(color))
-        }))
+fn graph(values: impl Iterator<Item = f32>, color: u32, w: f32, h: f32) -> impl IntoElement {
+    let values: Vec<_> = values.collect();
+    let max = values.iter().copied().fold(0.01, f32::max);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if values.len() < 2 {
+                return;
+            }
+            let mut line = PathBuilder::stroke(px(1.55));
+            let mut area = PathBuilder::fill();
+            area.move_to(bounds.bottom_left());
+            let delta = bounds.size.width / (values.len() - 1) as f32;
+            for (i, n) in values.iter().enumerate() {
+                let point = bounds.bottom_left()
+                    + point(
+                        delta * i as f32,
+                        -px(1.) - (bounds.size.height - px(3.)) * (n / max),
+                    );
+                if i == 0 {
+                    line.move_to(point)
+                } else {
+                    line.line_to(point)
+                }
+                area.line_to(point);
+            }
+            area.line_to(bounds.bottom_right());
+            area.close();
+            if let Ok(path) = area.build() {
+                window.paint_path(
+                    path,
+                    linear_gradient(
+                        180.,
+                        linear_color_stop(rgba((color << 8) | 0x45), 0.),
+                        linear_color_stop(rgba((color << 8) | 0x04), 1.),
+                    ),
+                );
+            }
+            if let Ok(path) = line.build() {
+                window.paint_path(path, rgb(color))
+            }
+        },
+    )
+    .w(px(w))
+    .h(px(h))
+    .flex_shrink_0()
+}
+
+fn brand_mark() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, _, w, _| {
+            let mut path = PathBuilder::stroke(px(2.));
+            path.move_to(bounds.origin + point(px(0.), px(12.)));
+            for (x, y) in [(6., 12.), (9., 3.), (14., 21.), (17., 12.), (24., 12.)] {
+                path.line_to(bounds.origin + point(px(x), px(y)));
+            }
+            if let Ok(path) = path.build() {
+                w.paint_path(path, rgb(MINT))
+            }
+        },
+    )
+    .size(px(24.))
+    .mr_2()
 }
 
 fn load(p: &Process) -> (f32, &'static str) {
@@ -178,6 +233,8 @@ impl Inspector {
         })
         .detach();
         let mut s = Self {
+            groups: groups::Groups::default(),
+            icons: icons::Icons::new(cx),
             settings: false,
             levels: [0; 2],
             frame: Frame::default(),
@@ -227,6 +284,7 @@ impl Inspector {
             self.view.selected = None;
             self.frame.selected = None;
             self.frame.rows.clear();
+            self.groups.clear();
         }
         self.view.revision += 1;
         if self.tx.send(self.view.clone()).is_err() {
@@ -251,23 +309,18 @@ impl Inspector {
         window.focus(&self.focus, cx);
         self.request(true, cx)
     }
-    fn select(&mut self, index: usize, cx: &mut Cx) {
-        if let Some(p) = self.frame.rows.get(index) {
-            self.view.offset = 0;
-            self.view.latest_sample = None;
-            self.view.selected = Some(p.clone());
-            self.frame.selected = Some(p.clone());
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-            self.request(false, cx)
-        }
-    }
     fn order(&mut self) {
         let v = &self.view;
         let rows = &mut self.frame.rows;
         if matches!(v.tab, Past | Net | Files) {
             return;
         }
-        if !v.query.is_empty() {
+        if v.tab == Live
+            && let Ok(pid) = v.query.parse::<u32>()
+            && rows.iter().any(|p| p.key.0 == pid)
+        {
+            rows.retain(|p| p.key.0 == pid);
+        } else if !v.query.is_empty() {
             rows.retain(|p| {
                 [&p.name, &p.path, &p.source, &p.flag]
                     .iter()
@@ -281,24 +334,26 @@ impl Inspector {
         if v.tab == Load {
             rows.retain(|p| load(p).0 > 0.01);
         }
-        rows.sort_by(|a, b| {
-            let ord = if v.tab == Load {
-                load(b).0.total_cmp(&load(a).0)
-            } else {
-                let ord = match self.sort {
-                    0 => a.name.cmp(&b.name),
-                    1 => a.key.0.cmp(&b.key.0),
-                    2 => a.cpu.total_cmp(&b.cpu),
-                    3 => a.rss.cmp(&b.rss),
-                    4 => a.input.cmp(&b.input),
-                    5 => a.output.cmp(&b.output),
-                    6 => a.peers.cmp(&b.peers),
-                    _ => a.private.cmp(&b.private),
+        if v.tab == Live {
+            if !self.groups.flat
+                && let Some(p) = &v.selected
+                && !p.path.is_empty()
+                && rows.iter().any(|r| r.key == p.key)
+            {
+                self.groups.open.insert(p.path.to_lowercase());
+            }
+            self.groups
+                .rebuild(rows, self.sort, self.reverse, !v.query.is_empty());
+        } else {
+            rows.sort_by(|a, b| {
+                let ord = if v.tab == Load {
+                    load(b).0.total_cmp(&load(a).0)
+                } else {
+                    b.cpu.total_cmp(&a.cpu)
                 };
-                if self.reverse { ord.reverse() } else { ord }
-            };
-            ord.then(a.key.0.cmp(&b.key.0))
-        });
+                ord.then(a.key.0.cmp(&b.key.0))
+            });
+        }
     }
 
     fn columns(&self, narrow: bool) -> Vec<(&'static str, f32)> {
@@ -361,7 +416,11 @@ impl Inspector {
                 bytes(p.rss),
                 bytes(p.input),
                 bytes(p.output),
-                p.peers.to_string(),
+                if p.peers == 0 {
+                    "—".into()
+                } else {
+                    p.peers.to_string()
+                },
                 bytes(p.private),
             ],
             Past => vec![
@@ -391,149 +450,6 @@ impl Inspector {
                 bytes(p.rx + p.tx),
             ],
         }
-    }
-
-    fn table(&self, narrow: bool, cx: &mut Cx) -> Div {
-        let cols = self.columns(narrow);
-        let tab = self.view.tab;
-        let cell = |width: f32| {
-            div()
-                .min_w_0()
-                .px(px(7.))
-                .truncate()
-                .when(width == 0., |d| d.flex_1())
-                .when(width > 0., |d| d.w(px(width)).flex_shrink_0())
-        };
-        let header = row()
-            .h(px(33.))
-            .px_2()
-            .flex_shrink_0()
-            .bg(rgb(PANEL))
-            .text_size(px(12.))
-            .text_color(rgb(MUTED))
-            .children(cols.iter().enumerate().map(|(i, &(title, width))| {
-                let title = crate::locale::t(title);
-                let sorted = tab == Live && i == self.sort;
-                cell(width)
-                    .id(("sort", i))
-                    .child(if sorted {
-                        format!("{title} {}", if self.reverse { "↓" } else { "↑" })
-                    } else {
-                        title.to_owned()
-                    })
-                    .when(sorted, |d| d.text_color(rgb(MINT)))
-                    .when(tab == Live, |d| {
-                        d.cursor_pointer()
-                            .hover(|d| d.text_color(rgb(TEXT)))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.reverse = if s.sort == i { !s.reverse } else { i != 0 };
-                                s.sort = i;
-                                s.order();
-                                s.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                                cx.notify()
-                            }))
-                    })
-            }));
-        let list = uniform_list(
-            "process-list",
-            self.frame.rows.len(),
-            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| {
-                        let p = s.frame.rows.get(index)?;
-                        let selected = s.view.selected.as_ref().is_some_and(|x| {
-                            x.key == p.key
-                                && (!matches!(tab, Net | Files) || p.entry.row == x.entry.row)
-                        });
-                        let key = p.key;
-                        let data = s.cells(p, narrow);
-                        let event = p.entry.row;
-                        Some(
-                            row()
-                                .id(("process", index))
-                                .px_2()
-                                .w_full()
-                                .h(px(31.))
-                                .cursor_pointer()
-                                .border_b_1()
-                                .border_color(rgb(0x1d2229))
-                                .when(selected, |d| d.bg(rgb(0x19312f)))
-                                .when(!selected, |d| d.hover(|h| h.bg(rgb(0x20262d))))
-                                .children(cols.iter().zip(data).enumerate().map(
-                                    |(i, ((_, width), text))| {
-                                        let color = match (tab, i) {
-                                            (Live, 2) if p.cpu >= 5. => GOLD,
-                                            (Live, 2) if p.cpu >= 1. => MINT,
-                                            (Startup | Growth, 3) => GOLD,
-                                            (Load, 2) | (Net, 3) => MINT,
-                                            (_, 0) if selected => MINT,
-                                            (_, 1) => MUTED,
-                                            _ if text == "—" => 0x697788,
-                                            _ => TEXT,
-                                        };
-                                        cell(*width)
-                                            .text_color(rgb(color))
-                                            .when(matches!(tab, Files | Net) && *width == 0., |c| {
-                                                c.text_ellipsis_middle()
-                                            })
-                                            .when(
-                                                tab == Files
-                                                    && cols[i].0 == "Result"
-                                                    && p.entry
-                                                        .status
-                                                        .is_some_and(|s| s >= 0x80000000),
-                                                |c| c.text_color(rgb(GOLD)),
-                                            )
-                                            .when(
-                                                matches!(tab, Net | Files)
-                                                    && matches!(
-                                                        cols[i].0,
-                                                        "Operation" | "Protocol"
-                                                    ),
-                                                |c| c.text_color(rgb(MINT)),
-                                            )
-                                            .child(text)
-                                    },
-                                ))
-                                .on_click(cx.listener(move |s, _, window, cx| {
-                                    window.focus(&s.focus, cx);
-                                    if s.frame
-                                        .rows
-                                        .get(index)
-                                        .is_some_and(|p| p.key == key && p.entry.row == event)
-                                    {
-                                        s.select(index, cx)
-                                    }
-                                })),
-                        )
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h_0();
-        col()
-            .flex_1()
-            .overflow_hidden()
-            .child(header)
-            .when(self.frame.rows.is_empty(), |d| {
-                d.child(
-                    small(
-                        if self.frame.revision != self.view.revision || self.frame.count == 0 {
-                            crate::locale::t("Loading…")
-                        } else if tab==Files && !self.frame.files_enabled{
-                            crate::locale::t("No events. Run RustInspector as administrator to capture file activity.")
-                        } else if tab == Growth && self.view.query.is_empty() {
-                            crate::locale::t("No sustained growth detected. The first assessment takes 10 minutes.")
-                        } else {
-                            crate::locale::t("No matching records")
-                        },
-                    )
-                    .p_5(),
-                )
-            })
-            .child(list)
     }
 
     fn details(&self, p: &Process, cx: &mut Cx) -> Stateful<Div> {
@@ -568,10 +484,14 @@ impl Inspector {
                     ),
             )
             .child(
-                div()
+                row()
+                    .gap_2()
+                    .when(!startup, |d| {
+                        d.child(app_image(self.icons.cached(&p.path), p, 24.))
+                    })
                     .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(p.name.clone()),
+                    .child(div().min_w_0().truncate().child(p.name.clone())),
             )
             .child(small(if p.path.is_empty() {
                 crate::locale::t("Path unavailable").into()
@@ -887,6 +807,8 @@ impl Inspector {
                 self.confirm = false
             } else if self.view.selected.is_some() {
                 self.close(cx)
+            } else if self.groups.focus.take().is_some() {
+                cx.notify();
             } else if !self.input.read(cx).value().is_empty() || self.view.filter.exact_target {
                 self.input.update(cx, |i, cx| i.set_value("", window, cx));
                 self.view.search("");
@@ -903,21 +825,8 @@ impl Inspector {
                 .and_then(|i| TABS.get(i.wrapping_sub(1)))
         {
             self.switch(*tab, window, cx)
-        } else if self.focus.is_focused(window) && matches!(key, "down" | "up" | "enter") {
-            let pos = self.view.selected.as_ref().and_then(|p| {
-                self.frame
-                    .rows
-                    .iter()
-                    .position(|r| r.key == p.key && r.entry.row == p.entry.row)
-            });
-            self.select(
-                match (key, pos) {
-                    ("down", Some(i)) => i + 1,
-                    ("up", Some(i)) => i.saturating_sub(1),
-                    _ => pos.unwrap_or_default(),
-                },
-                cx,
-            )
+        } else if self.focus.is_focused(window) {
+            self.navigate(key, cx)
         }
     }
 }
@@ -976,12 +885,13 @@ impl Render for Inspector {
             .on_key_down(cx.listener(Self::keys))
             .child(
                 row()
-                    .h(px(50.))
+                    .h(px(53.))
                     .flex_shrink_0()
                     .px_4()
                     .gap_3()
                     .child(
                         row()
+                            .child(brand_mark())
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Rust")
@@ -1007,6 +917,17 @@ impl Render for Inspector {
                             },
                             self.paused,
                         )
+                        .gap_2()
+                        .bg(rgb(PANEL))
+                        .child(glyph(
+                            if self.paused {
+                                "icons/play.svg"
+                            } else {
+                                "icons/pause.svg"
+                            },
+                            14.,
+                            MINT,
+                        ))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.paused = !s.paused;
                             cx.notify()
@@ -1015,7 +936,7 @@ impl Render for Inspector {
             )
             .child(
                 row()
-                    .h(px(63.))
+                    .h(px(68.))
                     .flex_shrink_0()
                     .px_4()
                     .gap_4()
@@ -1042,43 +963,77 @@ impl Render for Inspector {
                                 bytes(n as i64)
                             };
                             row()
+                                .when(i > 0, |d| d.border_l_1().border_color(rgb(LINE)).pl_4())
                                 .flex_1()
                                 .justify_between()
                                 .child(
-                                    col().child(small(label)).child(
-                                        div()
-                                            .text_size(px(17.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(value),
-                                    ),
+                                    col()
+                                        .gap(px(2.))
+                                        .child(
+                                            row()
+                                                .gap(px(6.))
+                                                .child(glyph(
+                                                    [
+                                                        "icons/cpu.svg",
+                                                        "icons/memory-stick.svg",
+                                                        "icons/hard-drive.svg",
+                                                        "icons/network.svg",
+                                                    ][i],
+                                                    14.,
+                                                    color,
+                                                ))
+                                                .child(small(label)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(17.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(value),
+                                        ),
                                 )
                                 .when(width > 820., |d| {
                                     d.child(graph(
-                                        std::iter::repeat_n(0., 32 - self.series[i].len())
-                                            .chain(self.series[i].iter().copied()),
+                                        self.series[i].iter().copied(),
                                         color,
-                                        96.,
-                                        27.,
+                                        (width * 0.106).clamp(74., 148.),
+                                        31.,
                                     ))
                                 })
                         }),
                     ),
             )
-            .child(row().flex_shrink_0().h(px(46.)).px_2().gap_1().children(
-                TABS.into_iter().enumerate().map(|(i, (t, label))| {
-                    button(label, tab == t)
-                        .on_click(cx.listener(move |s, _, w, cx| s.switch(t, w, cx)))
-                        .when(tab == t, |d| {
-                            d.child(format!("  {}", self.frame.rows.len()))
-                        })
-                        .id(("tab", i))
-                }),
-            ))
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .h(px(40.))
+                    .px_2()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .children(TABS.into_iter().enumerate().map(|(i, (t, label))| {
+                        row()
+                            .h_full()
+                            .px(px(if width < 800. { 8. } else { 12. }))
+                            .cursor_pointer()
+                            .text_color(rgb(if tab == t { MINT } else { MUTED }))
+                            .border_b_2()
+                            .border_color(rgb(if tab == t { MINT } else { BG }))
+                            .when(tab == t, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(crate::locale::t(label))
+                            .id(("tab", i))
+                            .hover(|d| d.text_color(rgb(TEXT)).bg(rgb(PANEL)))
+                            .on_click(cx.listener(move |s, _, w, cx| s.switch(t, w, cx)))
+                            .when(
+                                tab == t && (tab != Live || !self.view.query.is_empty()),
+                                |d| d.child(small(self.frame.rows.len().to_string()).ml_2()),
+                            )
+                    })),
+            )
             .when(matches!(tab, Net | Files), |d| d.child(self.toolbar(cx)))
             .child(
                 row()
                     .px_4()
-                    .pb_2()
+                    .py(px(5.))
                     .flex_shrink_0()
                     .child(
                         small(if self.paused {
@@ -1089,6 +1044,26 @@ impl Render for Inspector {
                         .truncate()
                         .flex_1(),
                     )
+                    .when(tab == Live, |d| {
+                        d.child(
+                            row()
+                                .gap(px(2.))
+                                .bg(rgb(PANEL))
+                                .p(px(2.))
+                                .rounded(px(7.))
+                                .children([("By app", false), ("By PID", true)].map(
+                                    |(label, flat)| {
+                                        button(label, self.groups.flat == flat)
+                                            .h(px(24.))
+                                            .text_size(px(12.))
+                                            .on_click(cx.listener(move |s, _, w, cx| {
+                                                w.focus(&s.focus, cx);
+                                                s.change_mode(flat, cx)
+                                            }))
+                                    },
+                                )),
+                        )
+                    })
                     .when(tab == Files && self.frame.file_loss > 0, |d| {
                         d.child(
                             small(crate::locale::localized!(
@@ -1232,9 +1207,11 @@ pub fn launch(root: std::path::PathBuf) {
                             let _ = std::fs::write(
                                 ".check.smoke",
                                 format!(
-                                    "ticks={} rows={} error={} status={}",
+                                    "ticks={} rows={} groups={} visible={} error={} status={}",
                                     s.series[0].len(),
                                     s.frame.rows.len(),
+                                    s.groups.groups.len(),
+                                    s.groups.visible.len(),
                                     s.frame.error,
                                     s.frame.status
                                 ),

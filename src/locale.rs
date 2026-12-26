@@ -172,6 +172,8 @@ pub fn t(key: &str) -> &str {
         "This PID now belongs to another process" => "PID уже занят другим процессом",
         "Protected process" => "Защищённый процесс",
         "Cannot rule out a critical system process" => "Нельзя исключить системный процесс",
+        "By app" => "По приложениям",
+        "By PID" => "По PID",
         "Processes" => "Процессы",
         "History" => "История",
         "Network" => "Сеть",

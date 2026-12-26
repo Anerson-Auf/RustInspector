@@ -6432,12 +6432,13 @@ dependencies = [
 
 [[package]]
 name = "rustinspector"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "chrono",
  "ferrisetw",
  "gpui-kit",
+ "image",
  "ntapi",
  "ring",
  "rusqlite",

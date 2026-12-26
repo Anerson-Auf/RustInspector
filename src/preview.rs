@@ -76,23 +76,52 @@ pub fn run(narrow: bool) {
                         .collect();
                     s.frame.count = s.frame.rows.len();
                     s.frame.status = crate::locale::t("Sample data").into();
-                    s.frame.stats = [28.4, 48.1, 8_234_451., 1_597_164.];
+                    s.frame.stats = [36.8, 48.1, 8_234_451., 1_597_164.];
                     for (j, series) in s.series.iter_mut().enumerate() {
                         for i in 0..32 {
                             series.push_back(if j == 1 {
-                                43. + i as f32 / 4.
+                                39.+i as f32*0.28+(i as f32*0.65).sin()*1.7
                             } else {
-                                ((i + 7) * (j + 1) * 37 % 21) as f32 + 3.
+                                let t=i as f32+j as f32*1.83; 7.+3.*(t*0.55).sin()+2.*(t*1.87).cos()+if (i+3*j)%13==0{10.}else{0.}
                             });
                         }
                     }
-                    let p = s.frame.rows[0].clone();
+                    let mut p = s.frame.rows[0].clone();
+                    let local=std::env::var("LOCALAPPDATA").unwrap_or_default();
+                    for row in &mut s.frame.rows{
+                        row.path=match row.name.as_str(){
+                            "Code.exe"=>format!(r"{local}\Programs\Microsoft VS Code\Code.exe"),
+                            "RustInspector.exe"=>std::env::current_exe().unwrap().display().to_string(),
+                            "msedge.exe"=>r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe".into(),
+                            "explorer.exe"=>r"C:\Windows\explorer.exe".into(),
+                            "rustc.exe"=>p.path.clone(),
+                            name=>format!(r"C:\Windows\System32\{name}"),
+                        };
+                        s.icons.prime(&row.path);
+                    }
+                    if std::env::var_os("RI_SCREEN").is_none(){
+                        for (i,base) in [1,2,2,2,1,1,5,5].into_iter().enumerate(){
+                            let mut child=s.frame.rows[base].clone();
+                            child.key.0=11814+32*i as u32;
+                            child.cpu/=2.+i as f32;
+                            child.input=0;
+                            child.output=0;
+                            child.rss/=2;
+                            child.private/=2;
+                            s.frame.rows.push(child);
+                        }
+                        s.frame.count=s.frame.rows.len();
+                        s.groups.flat=std::env::var_os("RI_FLAT").is_some();
+                        s.groups.open.insert(s.frame.rows[2].path.to_lowercase());
+                        p=s.frame.rows[3].clone();
+                        s.order();
+                    }
                     s.frame.detail.key = p.key;
                     s.frame.detail.samples = (0..35)
                         .map(|i| Point {
                             at: p.key.1 + (36 - i) * 300_000_000,
-                            cpu: ((i * 37 + 18) % 21) as f32,
-                            rss: p.rss - i * 8_000_000,
+                            cpu: if i==0{p.cpu}else{let t=i as f32; (1.5+(t*0.9).sin()+0.45*(t*2.3).cos())*if i%9==2{2.}else{1.}},
+                            rss: p.rss - i * 2_000_000,
                             private: p.private - i * 3_300_000,
                             input: 3_000_000 / (i % 5 + 1),
                             output: 1_000_000,
@@ -106,7 +135,37 @@ pub fn run(narrow: bool) {
                         s.frame.selected.as_mut().unwrap().path =
                             "LongFilenameWithNoBreaks".repeat(8);
                     }
+                    if std::env::var_os("RI_LIST").is_some() || narrow{
+                        s.frame.selected=None;
+                        s.view.selected=None;
+                    }
                 });
+                if std::env::var_os("RI_NAV").is_some(){
+                    inspector.update(cx,|s,cx|{
+                        s.close(cx);
+                        s.navigate("down",cx);
+                        assert_eq!(s.view.selected.as_ref().unwrap().key,s.frame.rows[0].key);
+                        s.navigate("down",cx);
+                        assert!(s.groups.focus.is_some() && s.view.selected.is_none());
+                        let collapsed=s.groups.visible.len();
+                        s.navigate("right",cx);
+                        assert_eq!(s.groups.visible.len(),collapsed+4);
+                        s.navigate("right",cx);
+                        let target=s.frame.rows[1].key;
+                        assert_eq!(s.view.selected.as_ref().unwrap().key,target);
+                        s.change_mode(true,cx);
+                        assert_eq!(s.groups.visible.len(),s.frame.rows.len());
+                        s.change_mode(false,cx);
+                        s.navigate("left",cx);
+                        s.navigate("enter",cx);
+                        assert_eq!(s.groups.visible.len(),collapsed);
+                        s.view.search(&target.0.to_string());
+                        s.order();
+                        assert_eq!(s.frame.rows.len(),1);
+                        assert_eq!(s.frame.rows[0].key,target);
+                        s.frame.error.clear();
+                    })
+                }
                 if let Ok(mode)=std::env::var("RI_SCREEN"){
                     inspector.update(cx,|s,_|{
                         let file=mode.starts_with("files");
