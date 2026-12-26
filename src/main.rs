@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
+mod activity;
 mod events;
+mod files;
 mod history;
 mod monitor;
 mod startup;
@@ -27,6 +29,7 @@ fn stamp(t: i64, date: bool) -> String {
 struct Key(u32, i64);
 #[derive(Default, Clone)]
 struct Process {
+    entry: activity::Entry,
     active: bool,
     key: Key,
     id: i64,

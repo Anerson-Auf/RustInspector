@@ -17,6 +17,7 @@ pub enum Tab {
     Live,
     Past,
     Net,
+    Files,
     Load,
     Startup,
     Growth,
@@ -24,6 +25,7 @@ pub enum Tab {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub filter: activity::Filter,
     pub tab: Tab,
     pub query: String,
     pub page: usize,
@@ -35,6 +37,8 @@ pub struct View {
 
 #[derive(Default)]
 pub struct Frame {
+    pub files_enabled: bool,
+    pub file_loss: u64,
     pub at: Option<Instant>,
     pub revision: u64,
     pub rows: Vec<Process>,
@@ -83,6 +87,8 @@ struct Engine {
     net: Networks,
     disks: Disks,
     feed: events::Feed,
+    files: files::Capture,
+    next_trim: Option<Instant>,
     db: Connection,
     live: HashMap<Key, Process>,
     trends: HashMap<Key, Trend>,
@@ -103,6 +109,8 @@ impl Engine {
             net: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             feed: events::subscribe(),
+            files: files::Capture::start(),
+            next_trim: None,
             db,
             live: HashMap::new(),
             trends: HashMap::new(),
@@ -224,6 +232,12 @@ impl Engine {
                         p.rx += rx;
                         p.tx += tx;
                     }
+                    if !target.starts_with("TCP ")
+                        && !target.starts_with("UDP ")
+                        && let Some(id) = history::resolve(&db, pid, time)?
+                    {
+                        activity::net(&db, id, time, &target, rx, tx)?;
+                    }
                     let e = traffic
                         .entry((pid, target, time / 600_000_000))
                         .or_default();
@@ -240,10 +254,26 @@ impl Engine {
         for ((pid, target, _), (time, rx, tx)) in traffic {
             history::record(&db, pid, time, &target, rx, tx)?;
         }
+        for op in self.files.queue.try_iter().take(2048) {
+            if !activity::file(&db, op)? {
+                self.files
+                    .dropped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let trim = self
+            .next_trim
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
+        if trim {
+            activity::trim(&db, at)?;
+        }
         if clean {
             history::cleanup(&db, at)?;
         }
         db.commit()?;
+        if trim {
+            self.next_trim = Some(self.last)
+        }
         if clean {
             self.cleanup = Some(self.last)
         }
@@ -278,7 +308,7 @@ impl Engine {
         });
         let mut rows = match v.tab {
             Tab::Past => history::runs(&self.db, q, v.page)?,
-            Tab::Net => history::network(&self.db, v.run, q, v.page)?,
+            Tab::Net | Tab::Files => activity::query(&self.db, v, now())?,
             Tab::Startup => self.auto.clone(),
             _ => self
                 .live
@@ -290,7 +320,7 @@ impl Engine {
         for p in &mut rows {
             p.active = self.live.contains_key(&p.key);
         }
-        let more = matches!(v.tab, Tab::Past | Tab::Net) && rows.len() > 500;
+        let more = matches!(v.tab, Tab::Past | Tab::Net | Tab::Files) && rows.len() > 500;
         if more {
             rows.truncate(500)
         }
@@ -299,6 +329,11 @@ impl Engine {
             _ => Detail::default(),
         };
         Ok(Frame {
+            files_enabled: self.files.enabled(),
+            file_loss: self
+                .files
+                .dropped
+                .load(std::sync::atomic::Ordering::Relaxed),
             at: Some(self.last),
             rows,
             stats: self.stats,

@@ -40,7 +40,8 @@ pub fn init(db: &Connection) -> Result<()> {
         UNIQUE(run,minute,target));
     CREATE INDEX IF NOT EXISTS all_time ON network(at);
     CREATE INDEX IF NOT EXISTS net_time ON network(run,at);",
-    )
+    )?;
+    crate::activity::init(db)
 }
 
 pub fn track(db: &Connection, p: &Process, at: i64) -> Result<i64> {
@@ -71,7 +72,7 @@ pub fn point(db: &Connection, p: &Process, at: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn record(db: &Connection, pid: u32, time: i64, target: &str, rx: i64, tx: i64) -> Result<()> {
+pub fn resolve(db: &Connection, pid: u32, time: i64) -> Result<Option<i64>> {
     let id: Option<i64> = db
         .prepare_cached(
             "SELECT id FROM runs WHERE pid=? AND born<=?
@@ -79,10 +80,18 @@ pub fn record(db: &Connection, pid: u32, time: i64, target: &str, rx: i64, tx: i
         )?
         .query_row((pid, time, time), |r| r.get(0))
         .optional()?;
-    if let Some(id) = id {
+    Ok(id)
+}
+pub fn record(db: &Connection, pid: u32, time: i64, target: &str, rx: i64, tx: i64) -> Result<()> {
+    if let Some(id) = resolve(db, pid, time)? {
+        let changed=
         db.prepare_cached("INSERT INTO network(run,minute,at,target,rx,tx) VALUES(?,?,?,?,?,?)
-         ON CONFLICT(run,minute,target) DO UPDATE SET at=max(at,excluded.at),rx=rx+excluded.rx,tx=tx+excluded.tx")?
+         ON CONFLICT(run,minute,target) DO UPDATE SET at=max(at,excluded.at),rx=rx+excluded.rx,tx=tx+excluded.tx WHERE excluded.rx>0 OR excluded.tx>0")?
           .execute(params![id,time/600_000_000,time,target,rx,tx])?;
+        let socket = target.starts_with("TCP ") || target.starts_with("UDP ");
+        if changed > 0 && socket {
+            crate::activity::net(db, id, time, target, rx, tx)?;
+        }
     }
     Ok(())
 }
@@ -127,6 +136,7 @@ pub fn runs(db: &Connection, query: &str, page: usize) -> Result<Vec<Process>> {
     .collect()
 }
 
+#[cfg(test)]
 pub fn network(
     db: &Connection,
     run: Option<i64>,

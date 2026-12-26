@@ -20,16 +20,20 @@ const MUTED: u32 = 0xa0abb9;
 const TEXT: u32 = 0xe6eaf0;
 const MINT: u32 = 0x60debf;
 const GOLD: u32 = 0xffc781;
-const TABS: [(Tab, &str); 6] = [
+#[path = "activity_panel.rs"]
+mod activity_panel;
+const TABS: [(Tab, &str); 7] = [
     (Live, "Процессы"),
     (Past, "История"),
     (Net, "Сеть"),
+    (Files, "Файлы"),
     (Load, "Нагрузка"),
     (Startup, "Автозагрузка"),
     (Growth, "Рост памяти"),
 ];
 type Cx<'a> = Context<'a, Inspector>;
 struct Inspector {
+    levels: [usize; 2],
     frame: Frame,
     view: View,
     tx: mpsc::Sender<View>,
@@ -132,6 +136,7 @@ impl Inspector {
         window.focus(&focus, cx);
         cx.subscribe(&input, |s, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
+                s.view.filter.anchor = None;
                 s.view.query = s.input.read(cx).value().trim().to_lowercase();
                 s.view.page = 0;
                 s.request(true, cx);
@@ -165,6 +170,7 @@ impl Inspector {
         })
         .detach();
         let mut s = Self {
+            levels: [0; 2],
             frame: Frame::default(),
             view: View::default(),
             tx,
@@ -223,6 +229,11 @@ impl Inspector {
         cx.notify()
     }
     fn switch(&mut self, tab: Tab, window: &mut Window, cx: &mut Cx) {
+        if matches!(self.view.tab, Files | Net) {
+            self.levels[usize::from(self.view.tab == Files)] = self.view.filter.level;
+        }
+        self.view.filter = Default::default();
+        self.view.filter.level = self.levels[usize::from(tab == Files)];
         self.view.tab = tab;
         self.view.run = None;
         self.view.page = 0;
@@ -245,7 +256,7 @@ impl Inspector {
     fn order(&mut self) {
         let v = &self.view;
         let rows = &mut self.frame.rows;
-        if matches!(v.tab, Past | Net) {
+        if matches!(v.tab, Past | Net | Files) {
             return;
         }
         if !v.query.is_empty() {
@@ -302,14 +313,7 @@ impl Inspector {
                 ("Последний раз", 136.),
                 ("Статус", 120.),
             ],
-            Net => vec![
-                ("Процесс", 150.),
-                ("PID", 68.),
-                ("Время", 128.),
-                ("Адрес или запрос", 0.),
-                ("Вход", 88.),
-                ("Выход", 88.),
-            ],
+            Net | Files => self.activity_columns(narrow),
             Startup => vec![
                 ("Имя", 180.),
                 ("Источник", 176.),
@@ -333,7 +337,7 @@ impl Inspector {
             ],
         }
     }
-    fn cells(&self, p: &Process) -> Vec<String> {
+    fn cells(&self, p: &Process, narrow: bool) -> Vec<String> {
         let name = p.name.clone();
         let pid = p.key.0.to_string();
         let cpu = if p.cpu < 0.05 {
@@ -366,14 +370,7 @@ impl Inspector {
                 }
                 .into(),
             ],
-            Net => vec![
-                name,
-                pid,
-                stamp(p.seen, true),
-                p.target.clone(),
-                bytes(p.rx),
-                bytes(p.tx),
-            ],
+            Net | Files => self.activity_cells(p, narrow),
             Startup => vec![name, p.source.clone(), p.path.clone(), p.flag.clone()],
             Growth => vec![name, pid, bytes(p.private), p.flag.clone()],
             Load => vec![
@@ -437,10 +434,11 @@ impl Inspector {
                         let p = s.frame.rows.get(index)?;
                         let selected = s.view.selected.as_ref().is_some_and(|x| {
                             x.key == p.key
-                                && (tab != Net || (p.target == x.target && p.seen == x.seen))
+                                && (!matches!(tab, Net | Files) || p.entry.row == x.entry.row)
                         });
                         let key = p.key;
-                        let data = s.cells(p);
+                        let data = s.cells(p, narrow);
+                        let event = p.entry.row;
                         Some(
                             row()
                                 .id(("process", index))
@@ -464,12 +462,34 @@ impl Inspector {
                                             _ if text == "—" => 0x697788,
                                             _ => TEXT,
                                         };
-                                        cell(*width).text_color(rgb(color)).child(text)
+                                        cell(*width)
+                                            .text_color(rgb(color))
+                                            .when(matches!(tab, Files | Net) && *width == 0., |c| {
+                                                c.text_ellipsis_middle()
+                                            })
+                                            .when(
+                                                tab == Files
+                                                    && cols[i].0 == "Результат"
+                                                    && p.entry
+                                                        .status
+                                                        .is_some_and(|s| s >= 0x80000000),
+                                                |c| c.text_color(rgb(GOLD)),
+                                            )
+                                            .when(
+                                                matches!(tab, Net | Files)
+                                                    && matches!(cols[i].0, "Операция" | "Протокол"),
+                                                |c| c.text_color(rgb(MINT)),
+                                            )
+                                            .child(text)
                                     },
                                 ))
                                 .on_click(cx.listener(move |s, _, window, cx| {
                                     window.focus(&s.focus, cx);
-                                    if s.frame.rows.get(index).is_some_and(|p| p.key == key) {
+                                    if s.frame
+                                        .rows
+                                        .get(index)
+                                        .is_some_and(|p| p.key == key && p.entry.row == event)
+                                    {
                                         s.select(index, cx)
                                     }
                                 })),
@@ -490,6 +510,8 @@ impl Inspector {
                     small(
                         if self.frame.revision != self.view.revision || self.frame.count == 0 {
                             "Получаем данные…"
+                        } else if tab==Files && !self.frame.files_enabled{
+                            "Нет записей. Для сбора файловых событий запустите RustInspector от администратора."
                         } else if tab == Growth && self.view.query.is_empty() {
                             "Устойчивого роста пока нет. Для оценки нужны 10 минут наблюдений."
                         } else {
@@ -503,6 +525,11 @@ impl Inspector {
     }
 
     fn details(&self, p: &Process, cx: &mut Cx) -> Stateful<Div> {
+        if matches!(self.view.tab, Net | Files)
+            && let Some(source) = &self.view.selected
+        {
+            return self.activity_detail(source, cx);
+        }
         let startup = self.view.tab == Startup;
         let mut pane = col()
             .id(("details", p.id as usize))
@@ -588,11 +615,24 @@ impl Inspector {
                     .unwrap_or_else(|| "Сейчас не наблюдается".into()),
             ))
         }
-        if self.view.tab == Net
-            && let Some(source) = &self.view.selected
-        {
-            pane = pane.child(div().text_color(rgb(MINT)).child(source.target.clone()));
-        }
+        let run = p.id;
+        let scope = format!("{} · PID {} · {}", p.name, p.key.0, stamp(p.key.1, true));
+        pane = pane.child(
+            row().flex_shrink_0().gap_1().children(
+                [(Net, "Сеть процесса"), (Files, "Файлы процесса")]
+                    .into_iter()
+                    .map(|(tab, label)| {
+                        let scope = scope.clone();
+                        button(label, true).on_click(cx.listener(move |s, _, w, cx| {
+                            s.switch(tab, w, cx);
+                            s.view.run = Some(run);
+                            s.view.filter.scope = scope.clone();
+                            s.view.filter.period = 3;
+                            s.request(true, cx)
+                        }))
+                    }),
+            ),
+        );
         if p.active && p.key.0 > 4 && p.key.0 != std::process::id() {
             let key = p.key;
             pane = pane.child(
@@ -708,14 +748,6 @@ impl Inspector {
                 }
             }
             if !d.network.is_empty() {
-                let id = p.id;
-                pane = pane.child(row().flex_shrink_0().child(
-                    button("Вся сеть процесса", false).on_click(cx.listener(move |s, _, w, cx| {
-                        s.switch(Net, w, cx);
-                        s.view.run = Some(id);
-                        s.request(true, cx)
-                    })),
-                ));
                 pane = pane
                     .child(small("ПОСЛЕДНИЕ ЗАПРОСЫ И СОЕДИНЕНИЯ").mt_2())
                     .children(
@@ -774,7 +806,7 @@ impl Inspector {
                 self.frame
                     .rows
                     .iter()
-                    .position(|r| r.key == p.key && r.target == p.target)
+                    .position(|r| r.key == p.key && r.entry.row == p.entry.row)
             });
             self.select(
                 match (key, pos) {
@@ -794,10 +826,15 @@ impl Render for Inspector {
         let narrow = width < 850. || (self.frame.selected.is_some() && width < 1170.);
         let tab = self.view.tab;
         let hint = match tab {
-            Net if self.view.run.is_some() => {
-                "Сеть выбранного запуска · нажмите «Сеть», чтобы показать все процессы"
+            Files if !self.frame.files_enabled => {
+                "Чтение архива · для записи нужен ETW с правами администратора"
             }
-            Net => "За минуту по адресу · DNS и HTTP зависят от ETW · содержимое TLS скрыто",
+            Files | Net => match self.view.filter.level {
+                0 => "По одному итогу на процесс и путь или адрес",
+                1 => "События одного типа за минуту",
+                _ if tab == Files => "Отдельные события · объём по запросу · результат при наличии",
+                _ => "DNS и HTTP по событиям · трафик за интервал сбора · TLS скрыт",
+            },
             Startup => "Run, RunOnce, папки Startup и службы · признаки для проверки",
             Load => "Главный источник активности по CPU, I/O и сети за последний интервал",
             Growth => "Private bytes · рост от 32 МиБ за 10 минут в 16 из 20 интервалов",
@@ -914,6 +951,7 @@ impl Render for Inspector {
                         .id(("tab", i))
                 }),
             ))
+            .when(matches!(tab, Net | Files), |d| d.child(self.toolbar(cx)))
             .child(
                 row()
                     .px_4()
@@ -928,14 +966,27 @@ impl Render for Inspector {
                         .truncate()
                         .flex_1(),
                     )
+                    .when(tab == Files && self.frame.file_loss > 0, |d| {
+                        d.child(
+                            small(format!("Без пути или пропущено  {}", self.frame.file_loss))
+                                .text_color(rgb(GOLD)),
+                        )
+                    })
+                    .when(self.view.page > 0 || self.frame.more, |d| {
+                        d.child(small(format!("Стр. {}", self.view.page + 1)).mx_2())
+                    })
                     .when(self.view.page > 0, |d| {
                         d.child(button("Назад", false).on_click(cx.listener(|s, _, _, cx| {
                             s.view.page = s.view.page.saturating_sub(1);
+                            if s.view.page == 0 {
+                                s.view.filter.anchor = None;
+                            }
                             s.request(true, cx)
                         })))
                     })
                     .when(self.frame.more, |d| {
                         d.child(button("Далее", false).on_click(cx.listener(|s, _, _, cx| {
+                            s.view.filter.anchor.get_or_insert_with(crate::now);
                             s.view.page += 1;
                             s.request(true, cx)
                         })))

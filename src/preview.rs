@@ -107,6 +107,32 @@ pub fn run(narrow: bool) {
                             "LongFilenameWithNoBreaks".repeat(8);
                     }
                 });
+                if let Ok(mode)=std::env::var("RI_SCREEN"){
+                    inspector.update(cx,|s,_|{
+                        let file=mode.starts_with("files");
+                        s.view.tab=if file{Files}else{Net};
+                        s.view.filter.level=if mode.ends_with('2'){2}else if mode.ends_with('1'){1}else{0};
+                        s.frame.files_enabled=true;
+                        s.frame.selected=None;
+                        s.view.selected=None;
+                        for (i,p) in s.frame.rows.iter_mut().enumerate(){
+                            p.entry.row=(i+1) as i64;
+                            p.entry.count=(i+2) as i64;
+                            p.entry.kind=if file{crate::files::OPS[1+i%6]}else{crate::activity::PROTOCOLS[1+i%4]}.into();
+                            p.seen=p.key.1+958_179_932-i as i64*4_876_543;
+                            p.target=if file{[r"D:\Source\app\Cargo.toml",r"D:\Source\app\target\debug\log.txt",r"C:\Program Files\Browser\assets\resources.dat",r"D:\Shared\Рабочие материалы\очень длинный путь\Данные\Отчёт за неделю.xlsx",r"D:\Shared\Archive\Draft.txt",r"D:\Temp\session.lock"][i%6]}
+                            else{["example.org","https://example.net/v1/reports","192.0.2.1:443","[2001:db8::1]:53"][i%4]}.into();
+                            if file{
+                                p.entry.status=Some(if i%6==4{0xc0000022}else{0});
+                                if matches!(i%6,2|3){p.rx=1024*(i as i64+1);p.entry.offset=Some(0)}
+                            }else{p.rx=2048;p.tx=128;}
+                        }
+                        if !narrow && s.view.filter.level==2{
+                            s.view.selected=Some(s.frame.rows[3].clone());
+                            s.frame.selected=s.view.selected.clone()
+                        }
+                    })
+                }
                 window.on_next_frame(move |w, cx| {
                     w.draw(cx).clear(cx);
                     let result = w.render_to_image().map(|im| {
