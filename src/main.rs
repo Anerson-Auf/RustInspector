@@ -59,6 +59,15 @@ struct Process {
 
 mod ui;
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--apply-update")
+    {
+        if update::windows::run_update_helper().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     let root = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
         .join("RustInspector");
     let _ = std::fs::create_dir_all(&root);

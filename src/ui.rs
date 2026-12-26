@@ -22,6 +22,8 @@ const MINT: u32 = 0x60debf;
 const GOLD: u32 = 0xffc781;
 #[path = "activity_panel.rs"]
 mod activity_panel;
+#[path = "update_panel.rs"]
+mod update_panel;
 const TABS: [(Tab, &str); 7] = [
     (Live, "Processes"),
     (Past, "History"),
@@ -45,7 +47,7 @@ struct Inspector {
     reverse: bool,
     confirm: bool,
     message: String,
-    updating: bool,
+    update: update::State,
     paused: bool,
     series: [std::collections::VecDeque<f32>; 4],
 }
@@ -193,37 +195,31 @@ impl Inspector {
             reverse: true,
             confirm: false,
             message: String::new(),
-            updating: false,
+            update: update::State::Idle,
             paused: false,
             series: Default::default(),
         };
-        if !cfg!(feature = "preview")
+
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--updated" || arg == "--rollback")
+        {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                if let Some(message) = update::windows::window_ready() {
+                    let _ = weak.update(cx, |s, cx| {
+                        s.message = message;
+                        cx.notify()
+                    });
+                }
+            });
+        } else if !cfg!(feature = "preview")
             && !cfg!(debug_assertions)
             && std::env::var_os("RUSTINSPECTOR_NO_UPDATE").is_none()
         {
-            s.upgrade(cx)
+            s.check_updates(false, cx)
         }
         s
-    }
-    fn upgrade(&mut self, cx: &mut Cx) {
-        if self.updating {
-            return;
-        }
-        self.updating = true;
-        self.message = crate::locale::t("Checking for updates…").into();
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { update::check() })
-                .await;
-            let _ = weak.update(cx, |s, cx| {
-                s.message = result.unwrap_or_else(|e| e);
-                s.updating = false;
-                cx.notify()
-            });
-        })
-        .detach();
-        cx.notify();
     }
     fn request(&mut self, reset: bool, cx: &mut Cx) {
         self.paused = false;
@@ -1131,6 +1127,10 @@ impl Render for Inspector {
                     }),
             )
             .child(body)
+            .when(
+                !matches!(self.update, update::State::Checking | update::State::Idle),
+                |el| el.child(self.update_bar(cx)),
+            )
             .when(self.settings, |el| el.child(self.preferences(cx)))
             .child(
                 row()
@@ -1158,10 +1158,15 @@ impl Render for Inspector {
                             cx.notify()
                         },
                     )))
-                    .child(
-                        button(crate::locale::t("Update"), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.upgrade(cx))),
-                    ),
+                    .when(matches!(self.update, update::State::Idle), |d| {
+                        d.child(
+                            button("Update", false)
+                                .on_click(cx.listener(|s, _, _, cx| s.check_updates(true, cx))),
+                        )
+                    })
+                    .when(matches!(self.update, update::State::Checking), |d| {
+                        d.child(small(crate::locale::t("Checking for updates…")))
+                    }),
             )
     }
 }

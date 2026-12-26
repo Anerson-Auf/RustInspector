@@ -136,6 +136,9 @@ pub fn run(narrow: bool) {
                 if std::env::var_os("RI_SETTINGS").is_some(){
                     inspector.update(cx,|s,_|s.settings=true)
                 }
+                if let Ok(kind)=std::env::var("RI_UPDATE"){
+                    inspector.update(cx,|s,_|s.update=crate::update::preview_state(&kind))
+                }
                 window.on_next_frame(move |w, cx| {
                     w.draw(cx).clear(cx);
                     let result = w.render_to_image().map(|im| {
