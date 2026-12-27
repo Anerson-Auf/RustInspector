@@ -93,6 +93,8 @@ The status bar shows the active collection mode. Event Tracing for Windows (ETW)
 
 ### Language and controls
 
+**×** or **Alt + F4** hides the window in the Windows notification area. Monitoring and history continue while table refreshes stop. Click the RustInspector icon to return to the same tab, or right-click it and choose **Exit** to stop monitoring and quit. If the icon is missing, check the hidden icons next to the clock.
+
 The first launch follows the Windows display language. Russian locales use Russian, all other locales fall back to English. Choose **Settings → Language → Automatic**, **English** or **Русский**. Changes apply immediately and persist across launches.
 
 | Shortcut | Action |
@@ -109,7 +111,7 @@ The first launch follows the Windows display language. Russian locales use Russi
 
 History lives in `%LOCALAPPDATA%\RustInspector\history.sqlite`. Records expire after seven days or sooner under heavy activity. Every 30 seconds, file and network logs are trimmed to 100,000 rows each. Every five minutes, resource samples are trimmed to 1.2 million rows and connection summaries to 150,000 rows. Completed runs outside the latest 50,000 IDs are removed with their dependent records.
 
-SQLite reuses freed pages. To clear history, close the app and remove the database and any adjacent `history.sqlite-wal` and `history.sqlite-shm` files. The language preference is stored separately.
+SQLite reuses freed pages. To clear history, choose **Exit** from the tray menu and remove the database and any adjacent `history.sqlite-wal` and `history.sqlite-shm` files. The language preference is stored separately.
 
 ### Installation and updates
 

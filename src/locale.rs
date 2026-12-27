@@ -90,6 +90,8 @@ pub fn t(key: &str) -> &str {
         return key;
     }
     match key {
+        "Open RustInspector" => "Открыть RustInspector",
+        "Exit" => "Выйти",
         "Command line" => "Командная строка",
         "Copy command" => "Копировать команду",
         "Open parent" => "Открыть родителя",

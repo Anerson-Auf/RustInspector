@@ -34,6 +34,8 @@ mod packet_panel;
 mod process_table;
 #[path = "quick.rs"]
 mod quick;
+#[path = "tray.rs"]
+mod tray;
 use process_table::{app_image, glyph};
 #[path = "update_panel.rs"]
 mod update_panel;
@@ -212,6 +214,34 @@ impl Inspector {
         if let Ok(RawWindowHandle::Win32(h)) =
             HasWindowHandle::window_handle(window).map(|h| h.as_raw())
         {
+            let hwnd = h.hwnd.get();
+            let inspector = cx.weak_entity();
+            window.on_window_should_close(cx, move |w, cx| {
+                if !tray::hide(hwnd as _) {
+                    return true;
+                }
+                let _ = inspector.update(cx, |s, cx| {
+                    if s.prompt.is_some() {
+                        s.prompt_key("escape", w, cx)
+                    }
+                });
+                false
+            });
+            cx.observe_window_visibility(window, move |s, visibility, _, cx| {
+                let background = !visibility.is_visible() && tray::attached(hwnd as _);
+                if background != s.view.background {
+                    s.view.background = background;
+                    s.view.revision += 1;
+                    if s.tx.send(s.view.clone()).is_err() {
+                        s.frame.error =
+                            crate::locale::t("Collection stopped · restart RustInspector").into();
+                    }
+                    if !background {
+                        cx.notify()
+                    }
+                }
+            })
+            .detach();
             let color = DWMWA_COLOR_NONE;
             unsafe {
                 DwmSetWindowAttribute(
@@ -1324,7 +1354,8 @@ pub fn launch(root: std::path::PathBuf) {
     if std::env::args().any(|a| a == "--preview") {
         return preview::run(std::env::args().any(|a| a == "--narrow"));
     }
-    let smoke = cfg!(feature = "preview") && std::env::args().any(|a| a == "--smoke");
+    let smoke = cfg!(feature = "preview")
+        && std::env::args().any(|a| matches!(a.as_str(), "--smoke" | "--tray-smoke"));
     let root = if smoke {
         std::path::PathBuf::from(":memory:")
     } else {
@@ -1369,6 +1400,11 @@ pub fn launch(root: std::path::PathBuf) {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("RustInspector");
                 let entity = cx.new(|cx| Inspector::new(window, cx, tx, frames, prompt));
+                #[cfg(feature = "preview")]
+                if std::env::args().any(|a| a == "--tray-smoke") {
+                    tray::smoke(window, cx, entity.clone());
+                    return entity;
+                }
                 if smoke {
                     let handle = entity.clone();
                     cx.spawn(async move |cx| {

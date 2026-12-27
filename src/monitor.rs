@@ -43,6 +43,7 @@ impl PageAnchor {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub background: bool,
     pub language: bool,
     pub filter: activity::Filter,
     pub tab: Tab,
@@ -505,16 +506,18 @@ pub fn run(
                 error = crate::locale::localized!("Collection error · {e}", "Ошибка сбора · {e}")
             }
         }
-        let mut frame = engine.frame(&view).unwrap_or_else(|e| Frame {
-            revision: view.revision,
-            error: e.to_string(),
-            ..Default::default()
-        });
-        if !error.is_empty() {
-            frame.error = error
-        }
-        if tx.send_blocking(frame).is_err() {
-            break;
+        if !view.background {
+            let mut frame = engine.frame(&view).unwrap_or_else(|e| Frame {
+                revision: view.revision,
+                error: e.to_string(),
+                ..Default::default()
+            });
+            if !error.is_empty() {
+                frame.error = error
+            }
+            if tx.send_blocking(frame).is_err() {
+                break;
+            }
         }
         match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(next) => {
