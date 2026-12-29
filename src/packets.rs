@@ -129,7 +129,8 @@ impl Packet {
 
 #[derive(Default)]
 struct Buffer {
-    rows: VecDeque<Arc<Packet>>,
+    rows: VecDeque<(i64, Arc<Packet>)>,
+    next_row: i64,
     status: &'static str,
 }
 impl Buffer {
@@ -137,7 +138,9 @@ impl Buffer {
         if self.rows.len() == CAPACITY {
             self.rows.pop_back();
         }
-        self.rows.push_front(Arc::new(p))
+        // Several previews can share one timestamp. Selection follows the buffered row.
+        self.next_row += 1;
+        self.rows.push_front((self.next_row, Arc::new(p)))
     }
 }
 #[derive(Default)]
@@ -199,7 +202,7 @@ impl Session {
         let items = self.buffer.lock().unwrap().rows.clone();
         items
             .into_iter()
-            .filter_map(|packet| {
+            .filter_map(|(row, packet)| {
                 let target = packet.remote.to_string();
                 if v.filter.kind != 0 && activity::PROTOCOLS[v.filter.kind] != packet.protocol {
                     return None;
@@ -224,7 +227,7 @@ impl Session {
                 }
                 Some(Process {
                     entry: activity::Entry {
-                        row: packet.time,
+                        row,
                         kind: packet.protocol.into(),
                         count: 1,
                         ..Default::default()
@@ -283,6 +286,30 @@ mod tests {
             assert!(b.hidden && b.hex().is_empty())
         }
     }
+    #[test]
+    fn preview_rows_keep_distinct_selection_ids_at_the_same_time() {
+        let mut session = Session::default();
+        session.owner = Some(Process::default());
+        let mut v = View::default();
+        for port in [80, 81] {
+            session
+                .buffer
+                .lock()
+                .unwrap()
+                .push(packet(port, b"example"));
+        }
+        let rows = session.rows(&v);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].seen, rows[1].seen);
+        assert_ne!(rows[0].entry.row, rows[1].entry.row);
+        let selected = rows[1].entry.row;
+        session.buffer.lock().unwrap().push(packet(82, b"next"));
+        v.filter_target("127.0.0.1:80");
+        let filtered = session.rows(&v);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].entry.row, selected);
+    }
+
     #[test]
     fn bounded_and_filterable() {
         let mut session = Session::default();
