@@ -53,23 +53,45 @@ pub fn clean(raw: &str) -> Arc<str> {
     if raw.is_empty() {
         return Arc::default();
     }
-    let mut line = raw.trim_matches('\0').replace(['\r', '\n', '\0'], " ");
-    if line.len() > 4096 {
-        line.truncate(line.floor_char_boundary(4096));
-        line.push('…')
-    }
+    const LIMIT: usize = 4096;
+    let raw = raw.trim_matches('\0');
+    let line = raw[..raw.floor_char_boundary(LIMIT)].replace(['\r', '\n', '\0'], " ");
     static AUTH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(\b(?:authorization|cookie)\b["']?\s*[:=]\s*).*"#).unwrap()
     });
     let line = AUTH.replace_all(&line, "$1***");
     let line = URI.replace_all(&line, "$1***@");
     let line = SECRETS.replace_all(&line, "$1***");
-    Arc::from(line.as_ref())
+    // Masking short values can expand the text. Include the marker in the byte limit.
+    if raw.len() > LIMIT || line.len() > LIMIT {
+        let mut line = line.into_owned();
+        line.truncate(line.floor_char_boundary(LIMIT - '…'.len_utf8()));
+        line.push('…');
+        line.into()
+    } else {
+        Arc::from(line.as_ref())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleaned_command_fits_four_kib_including_the_marker() {
+        let exact = "я".repeat(2048);
+        assert_eq!(&*clean(&exact), exact);
+        for raw in [
+            "x".repeat(4097),
+            format!("{}я", "x".repeat(4095)),
+            "я".repeat(2100),
+            "--token=x ".repeat(350),
+        ] {
+            let line = clean(&raw);
+            assert!(line.len() <= 4096, "{} bytes", line.len());
+            assert!(line.ends_with('…'));
+        }
+    }
+
     #[test]
     fn current_command_available() {
         let line =

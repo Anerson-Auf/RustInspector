@@ -27,7 +27,7 @@ Search **History** for `cmd.exe` or part of an argument. Right-click a row and c
 
 Right-click any process or event to narrow the list without opening its card. **Only this process** follows a single launch, even if Windows reuses its PID. Other actions match a name, exact address, file path, operation or protocol. Right-click a group to expand it or filter by name.
 
-After a restart, the process card can fill in a missing path or command line from the archive when both PID and start time match.
+After a restart, the process card can fill in a missing path or command line from the archive when both PID and start time match. A trailing ellipsis marks a shortened command and counts toward the 4 KiB limit.
 
 If the latest known parent run ended before the child started, the card leaves the parent link out. It never links to an earlier run with the same PID.
 
