@@ -260,7 +260,7 @@ impl Inspector {
         cx.subscribe(&input, |s, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 if !matches!(s.view.tab, Files | Net) {
-                    s.view.run = None;
+                    s.view.clear_run();
                 }
                 let text = s.input.read(cx).value();
                 s.view.search(&text);
@@ -363,7 +363,7 @@ impl Inspector {
         self.view.filter = Default::default();
         self.view.filter.level = self.levels[usize::from(tab == Files)];
         self.view.tab = tab;
-        self.view.run = None;
+        self.view.clear_run();
         self.view.page = 0;
         self.sort = 2;
         self.reverse = true;
@@ -951,7 +951,7 @@ impl Inspector {
                 || self.view.filter.exact_target
                 || self.view.run.is_some()
             {
-                self.view.run = None;
+                self.view.clear_run();
                 self.input.update(cx, |i, cx| i.set_value("", window, cx));
                 self.view.search("");
                 self.request(true, cx);
@@ -1247,7 +1247,7 @@ impl Render for Inspector {
                         |d| {
                             d.child(button("All processes", false).h(px(24.)).on_click(
                                 cx.listener(|s, _, _, cx| {
-                                    s.view.run = None;
+                                    s.view.clear_run();
                                     s.request(true, cx)
                                 }),
                             ))

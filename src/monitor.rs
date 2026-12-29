@@ -57,6 +57,14 @@ pub struct View {
 }
 
 impl View {
+    pub fn clear_run(&mut self) {
+        self.run = None;
+        self.filter.scope.clear();
+        self.filter.before_send = None;
+        self.filter.anchor = None;
+        self.page = 0;
+    }
+
     pub fn search(&mut self, text: &str) {
         self.filter.exact_target = false;
         self.query = text.trim().to_lowercase();
@@ -74,7 +82,7 @@ impl View {
             level: self.filter.level,
             ..Default::default()
         };
-        self.run = None;
+        self.clear_run();
         self.search("");
     }
 }

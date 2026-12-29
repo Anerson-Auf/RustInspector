@@ -98,7 +98,7 @@ impl Inspector {
                             }
                             Launch => s.open_run(&p, w, cx),
                             Name => {
-                                s.view.run = None;
+                                s.view.clear_run();
                                 s.input
                                     .update(cx, |i, cx| i.set_value(p.name.clone(), w, cx));
                                 s.view.search(&p.name);

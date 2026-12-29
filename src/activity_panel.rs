@@ -208,8 +208,7 @@ impl Inspector {
                         .child(small(f.scope.clone()).truncate().text_color(rgb(MINT)))
                         .child(chip(crate::locale::t("All processes"), false).on_click(
                             cx.listener(|s, _, _, cx| {
-                                s.view.run = None;
-                                s.view.filter.scope.clear();
+                                s.view.clear_run();
                                 s.filter_change(cx)
                             }),
                         )),

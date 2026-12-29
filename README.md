@@ -69,6 +69,8 @@ Each session runs for up to two minutes and keeps the latest 128 previews in mem
 
 Socket ownership is sampled. Short connections, shared UDP ports, rapidly reused ports and busy adapters can lead to missing or incorrectly attributed packets. Capture uses up to four adapters and 128 source port filters per adapter.
 
+When viewing reads before a send, “All processes” leaves the one-minute window and restores the regular time range. The operation and search filters stay in place.
+
 ### Coverage and limits
 
 At normal startup, choose **OK** and approve the Windows UAC prompt to restart RustInspector as administrator. **Continue without elevation**, **Esc** or cancelling UAC starts basic monitoring. The prompt is skipped when already elevated and during update restarts.

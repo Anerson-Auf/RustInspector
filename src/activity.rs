@@ -363,6 +363,54 @@ fn file_filters_follow_one_run_across_views() -> Result<()> {
 }
 
 #[test]
+fn all_processes_exits_the_prior_reads_window() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    history::init(&db)?;
+    let minute = 600_000_000;
+    let mut v = View {
+        tab: Tab::Files,
+        run: Some(crate::Key(42, 1)),
+        ..Default::default()
+    };
+    for pid in [42, 43] {
+        let p = Process {
+            key: crate::Key(pid, 1),
+            ..Default::default()
+        };
+        history::track(&db, &p, 1)?;
+        for at in [minute, 2 * minute, 3 * minute] {
+            assert!(file(
+                &db,
+                files::Operation {
+                    pid,
+                    at,
+                    kind: "Read",
+                    path: "example.txt".into(),
+                    size: 1,
+                    offset: None,
+                    status: Some(0),
+                }
+            )?);
+        }
+    }
+    v.filter.level = 2;
+    v.filter.kind = 3;
+    v.filter.before_send = Some(2 * minute);
+    v.filter.scope = "PID 42".into();
+    assert_eq!(query(&db, &v, 3 * minute)?.len(), 2);
+    v.clear_run();
+    assert!(v.run.is_none() && v.filter.scope.is_empty());
+    assert!(v.filter.before_send.is_none());
+    assert_eq!((v.filter.period, v.filter.kind, v.filter.level), (0, 3, 2));
+    assert_eq!(query(&db, &v, 3 * minute)?.len(), 6);
+    assert!(query(&db, &v, 19 * minute)?.is_empty());
+    v.filter.period = 3;
+    v.clear_run();
+    assert_eq!(query(&db, &v, 19 * minute)?.len(), 6);
+    Ok(())
+}
+
+#[test]
 fn levels_and_filters() -> Result<()> {
     let db = Connection::open_in_memory()?;
     history::init(&db)?;
