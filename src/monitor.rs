@@ -138,6 +138,25 @@ impl Trend {
     }
 }
 
+fn fill_launch_fields(snapshot: &mut Process, saved: &Process) {
+    if snapshot.command.is_empty() {
+        snapshot.command.clone_from(&saved.command);
+    }
+    if snapshot.path.is_empty() {
+        snapshot.path.clone_from(&saved.path);
+    }
+}
+
+fn track_snapshot(db: &Connection, p: &mut Process, at: i64) -> rusqlite::Result<()> {
+    p.id = history::track(db, p, at)?;
+    if (p.command.is_empty() || p.path.is_empty())
+        && let Some(saved) = history::lookup(db, p.key)?
+    {
+        fill_launch_fields(p, &saved);
+    }
+    Ok(())
+}
+
 fn archive_events(
     db: &Connection,
     live: &mut HashMap<Key, Process>,
@@ -152,10 +171,8 @@ fn archive_events(
         match event {
             Event::Start(p) => {
                 history::track(db, &p, time)?;
-                if let Some(snapshot) = live.get_mut(&p.key)
-                    && snapshot.command.is_empty()
-                {
-                    snapshot.command = p.command.clone();
+                if let Some(snapshot) = live.get_mut(&p.key) {
+                    fill_launch_fields(snapshot, &p);
                 }
             }
             Event::End(key) => exits.push((key, time)),
@@ -303,7 +320,7 @@ impl Engine {
                 if let Some(line) = windows::command(p.key) {
                     p.command = launch::clean(&line);
                 }
-                p.id = history::track(&db, p, at)?;
+                track_snapshot(&db, p, at)?;
                 if self.sample.is_none() {
                     let mut trend = Trend::default();
                     for (t, bytes) in history::recent(&db, p.id, at)? {
@@ -547,6 +564,55 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_restores_launch_fields_only_for_the_matching_run() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let original = Process {
+            key: Key(42, 10),
+            path: "example.exe".into(),
+            command: "example.exe --demo".into(),
+            ..Default::default()
+        };
+        history::track(&db, &original, 11)?;
+        let mut current = Process {
+            key: original.key,
+            ..Default::default()
+        };
+        track_snapshot(&db, &mut current, 12)?;
+        assert_eq!(current.command, original.command);
+        assert_eq!(current.path, original.path);
+        assert_eq!(current.id, history::runs(&db, "--demo", 0, None)?[0].id);
+        current.path = "current.exe".into();
+        current.command = Default::default();
+        track_snapshot(&db, &mut current, 13)?;
+        assert_eq!(current.path, "current.exe");
+        assert_eq!(current.command, original.command);
+        let mut next = Process {
+            key: Key(42, 20),
+            ..Default::default()
+        };
+        track_snapshot(&db, &mut next, 20)?;
+        assert!(next.command.is_empty() && next.path.is_empty());
+        let mut live = HashMap::from([(next.key, next.clone())]);
+        let late = Process {
+            key: next.key,
+            path: "late.exe".into(),
+            command: "late.exe --sample".into(),
+            ..Default::default()
+        };
+        archive_events(
+            &db,
+            &mut live,
+            &[],
+            21,
+            [(20, Event::Start(Box::new(late.clone())))],
+        )?;
+        assert_eq!(live[&next.key].command, late.command);
+        assert_eq!(live[&next.key].path, late.path);
+        Ok(())
+    }
 
     #[test]
     fn archive_pages_stay_stable_when_late_events_arrive() -> Result<()> {
