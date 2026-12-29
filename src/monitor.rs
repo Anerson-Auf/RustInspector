@@ -444,12 +444,13 @@ impl Engine {
             && let Some(p) = &selected
             && p.parent != 0
             && p.key == detail.key
-        {
-            detail.parent = self
+            && let Some(parent) = self
                 .live
                 .values()
                 .find(|r| r.key.0 == p.parent && r.key.1 < p.key.1)
-                .cloned();
+            && history::resolve(&self.db, p.parent, p.key.1)? == Some(parent.id)
+        {
+            detail.parent = Some(parent.clone());
         }
         let reads = if v.tab == Tab::Net
             && v.filter.level >= 2

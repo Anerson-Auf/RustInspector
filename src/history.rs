@@ -266,13 +266,15 @@ pub fn detail(db: &Connection, p: &Process, offset: usize, latest: Option<i64>) 
             ))
         })?
         .collect::<Result<_>>()?;
-    let parent = if p.parent > 0 && p.parent != p.key.0 {
+    let parent = if p.parent > 0
+        && p.parent != p.key.0
+        && let Some(id) = resolve(db, p.parent, p.key.1)?
+    {
         db.prepare_cached(
             "SELECT id,pid,born,name,parent,path,seen,ended,line FROM runs
-          LEFT JOIN commands ON run=id WHERE pid=?1 AND born<=?2 AND (ended IS NULL OR ended>=?2)
-          AND seen>=?2 ORDER BY born DESC LIMIT 1",
+          LEFT JOIN commands ON run=id WHERE id=? AND seen>=?",
         )?
-        .query_row((p.parent, p.key.1), read_run)
+        .query_row((id, p.key.1), read_run)
         .optional()?
     } else {
         None
@@ -346,6 +348,41 @@ fn reopen_and_expire_only_the_local_test_archive()
     assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
     drop(db);
     dir.close()?;
+    Ok(())
+}
+
+#[test]
+fn parent_never_reverts_to_a_previous_launch() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    init(&db)?;
+    let mut parent = Process {
+        key: Key(42, 10),
+        ..Default::default()
+    };
+    track(&db, &parent, 10)?;
+    // The next snapshot noticed the old process was gone after a short second run.
+    finish(&db, parent.key, 40)?;
+    parent.key.1 = 20;
+    track(&db, &parent, 20)?;
+    finish(&db, parent.key, 25)?;
+    parent.key.1 = 35;
+    track(&db, &parent, 36)?;
+    for (born, expected) in [
+        (15, Some(10)),
+        (20, Some(20)),
+        (25, Some(20)),
+        (26, None),
+        (35, Some(35)),
+        (37, None),
+    ] {
+        let child = Process {
+            key: Key(70, born),
+            parent: 42,
+            ..Default::default()
+        };
+        let found = detail(&db, &child, 0, None)?.parent;
+        assert_eq!(found.map(|p| p.key.1), expected, "child born at {born}");
+    }
     Ok(())
 }
 

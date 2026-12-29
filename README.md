@@ -27,6 +27,8 @@ Search **History** for `cmd.exe` or part of an argument. Right-click a row and c
 
 Right-click any process or event to narrow the list without opening its card. **Only this process** follows a single launch, even if Windows reuses its PID. Other actions match a name, exact address, file path, operation or protocol. Right-click a group to expand it or filter by name.
 
+If the latest known parent run ended before the child started, the card leaves the parent link out. It never links to an earlier run with the same PID.
+
 ### Investigate a spike
 
 1. Open **Activity** while the machine is busy. The cause column shows which resource stands out for each process. **Processes** lets you sort by a specific counter.
