@@ -801,6 +801,62 @@ mod tests {
     }
 
     #[test]
+    fn archive_exit_before_start_across_batches_blocks_pid_reuse() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        history::init(&db)?;
+        let earlier = Process {
+            key: Key(42, 10),
+            ..Default::default()
+        };
+        history::track(&db, &earlier, 11)?;
+        let later = Process {
+            key: Key(42, 20),
+            name: "second.exe".into(),
+            path: "second.exe".into(),
+            parent: 7,
+            command: "second.exe --test".into(),
+            ..Default::default()
+        };
+        let request = |size| Event::Request(42, "TCP 192.0.2.1:42".into(), size, 0);
+        let mut live = HashMap::new();
+        archive_events(
+            &db,
+            &mut live,
+            &[],
+            30,
+            [
+                (23, request(2)),
+                (25, Event::End(later.key)),
+                (26, request(4)),
+            ],
+        )?;
+        assert_eq!(history::resolve(&db, 42, 26)?, None);
+        let id = history::resolve(&db, 42, 23)?.unwrap();
+        archive_events(
+            &db,
+            &mut live,
+            &[],
+            35,
+            [
+                (20, Event::Start(Box::new(later.clone()))),
+                (30, Event::End(later.key)),
+                (31, request(8)),
+            ],
+        )?;
+        let saved = history::lookup(&db, later.key)?.unwrap();
+        assert_eq!((saved.id, saved.ended, saved.seen), (id, Some(25), 25));
+        assert_eq!(
+            (saved.name, saved.path, saved.parent),
+            (later.name, later.path, 7)
+        );
+        assert_eq!(saved.command, later.command);
+        let rows = history::network(&db, None, "", 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].key, rows[0].rx), (later.key, 2));
+        Ok(())
+    }
+
+    #[test]
     fn archive_out_of_order_lifecycle_and_requests() -> Result<()> {
         let db = Connection::open_in_memory()?;
         history::init(&db)?;

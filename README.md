@@ -55,6 +55,8 @@ Typed searches match part of a name, path or address regardless of case, includi
 
 The monitor matches each event to the latest known start of its PID at the event time. It skips events that fall after a known exit and before the next start. A TCP connection visible in two sampling intervals counts as two observations even if neither interval reported any bytes.
 
+If an exit arrives before the start record, the archive uses the PID and start time from the exit. A late start fills in the launch details without reopening the run.
+
 ### Inspect outgoing packets
 
 <details>

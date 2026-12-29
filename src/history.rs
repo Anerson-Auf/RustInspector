@@ -59,7 +59,8 @@ pub fn track(db: &Connection, p: &Process, at: i64) -> Result<i64> {
     let id = db
         .prepare_cached(
             "INSERT INTO runs(pid,born,name,parent,path,seen) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(pid,born) DO UPDATE SET seen=max(seen,excluded.seen),
+        ON CONFLICT(pid,born) DO UPDATE SET seen=coalesce(ended,max(seen,excluded.seen)),
+        parent=CASE WHEN parent=0 THEN excluded.parent ELSE parent END,
         name=CASE WHEN name='' OR name='PID '||pid THEN excluded.name ELSE name END,
         path=CASE WHEN path='' THEN excluded.path ELSE path END RETURNING id",
         )?
@@ -75,12 +76,20 @@ pub fn track(db: &Connection, p: &Process, at: i64) -> Result<i64> {
 }
 
 pub fn finish(db: &Connection, key: Key, at: i64) -> Result<()> {
-    // A later snapshot can notice a disappearance after ETW supplied the exact exit.
-    db.prepare_cached(
-        "UPDATE runs SET ended=?1,seen=?1 WHERE pid=?2 AND born=?3
+    let updated = db
+        .prepare_cached(
+            "UPDATE runs SET ended=?1,seen=?1 WHERE pid=?2 AND born=?3
          AND (ended IS NULL OR ended>?1)",
-    )?
-    .execute(params![at, key.0, key.1])?;
+        )?
+        .execute(params![at, key.0, key.1])?;
+    // An exit carries the start time even if the corresponding start arrives in a later batch.
+    if updated == 0 && key.1 > 0 && key.1 <= at {
+        db.prepare_cached(
+            "INSERT INTO runs(pid,born,name,parent,path,seen,ended)
+             VALUES(?1,?2,'PID '||?1,0,'',?3,?3) ON CONFLICT(pid,born) DO NOTHING",
+        )?
+        .execute(params![key.0, key.1, at])?;
+    }
     Ok(())
 }
 
